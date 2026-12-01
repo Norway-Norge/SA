@@ -49,7 +49,9 @@ from secureagent.plugins.providers.filesystem import local_filesystem, local_fil
 from secureagent.plugins.providers.testing import docker_tests
 from secureagent.runtime.bootstrap import install_default_plugins
 from secureagent.capabilities.shell.shell_service import ShellService
+from secureagent.capabilities.shell.sandbox_service import SandboxService
 from secureagent.plugins.providers.shell import local_pwsh
+from secureagent.plugins.providers.shell import windows_acl
 from secureagent.plugins.tools.shell import pwsh
 
 
@@ -79,6 +81,7 @@ class RuntimeComposition:
         self.spills = SpillService(self.plugin_runtime.context)
         self.test_runner = TestRunnerService(self.plugin_runtime.context)
         self.shell = ShellService(self.plugin_runtime.context)
+        self.sandbox = SandboxService(self.plugin_runtime.context)
         self.file_search = FileSearchService(self.plugin_runtime.context)
         self.recycle = RecycleService(self.plugin_runtime.context)
         self.mcp_manager = McpManagerService(self.plugin_runtime.context)
@@ -101,10 +104,11 @@ class RuntimeComposition:
             self.policy, self.observations, self.edit_approvals, approval_id, approve)
         # 自定义注册表由调用方管理；默认路径装配内置 Provider 和工具。
         if registry is None:
-            # Windows 本机 provider 不具备沙箱能力；每次工具调用要求审批。
+            # PowerShell 受限模式使用独立的 Windows ACL provider。
             pwsh_executable = local_pwsh.resolve_powershell()
             if pwsh_executable:
-                self.plugins.register_tool("shell-provider-pwsh-local", local_pwsh.installer(pwsh_executable, policy.workspace.root, self._invalidate_filesystem_state), dependencies=("shell",))
+                self.plugins.register_tool("sandbox-provider-windows-acl", windows_acl.install, dependencies=("sandbox",))
+                self.plugins.register_tool("shell-provider-pwsh-local", local_pwsh.installer(pwsh_executable, policy.workspace.root, self._invalidate_filesystem_state, lambda: self.policy.resolve()), dependencies=("shell", "sandbox"))
                 self.plugins.register_tool("pwsh", pwsh.install, dependencies=("shell", "tools", "systemPrompt"))
             self.plugins.register_tool("spill-provider-local", local_spill.installer(policy.workspace), dependencies=("spillStore",))
             self.plugins.register_tool("read-spill", read_spill.install, dependencies=("spillStore", "systemPrompt"))

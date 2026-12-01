@@ -156,8 +156,8 @@ class Dispatcher:
                 name=name, arguments=freeze(args), tool_call_id=str(call_id),
                 session_id=policy_snapshot.session_id, workspace=str(policy_snapshot.workspace_root),
                 permission_mode=policy_snapshot.mode)
-            requested_mode = args.get("sandbox_permissions") if name in {"create_file", "write_file", "edit_file"} else None
-            justification = args.get("justification", "") if name in {"create_file", "write_file", "edit_file"} else ""
+            requested_mode = args.get("sandbox_permissions") if name in {"create_file", "write_file", "edit_file", "pwsh"} else None
+            justification = args.get("justification", "") if name in {"create_file", "write_file", "edit_file", "pwsh"} else ""
             ranks = {"read-only": 0, "workspace-write": 1, "danger-full-access": 2}
             if requested_mode is None:
                 if justification.strip():
@@ -172,7 +172,10 @@ class Dispatcher:
             reason = (f"请求本次操作从 {policy_snapshot.mode} 升级到 {requested_mode}：{justification.strip()}"
                       if upgraded else None)
             if name == "pwsh":
-                reason = "PowerShell 将以 SA 宿主进程权限执行；当前文件工具的权限模式不限制该进程。请审查本次命令。"
+                effective_mode = requested_mode if upgraded else policy_snapshot.mode
+                shell_reason = ("PowerShell 将以宿主进程权限执行，请审查本次命令。" if effective_mode == "danger-full-access"
+                                else f"PowerShell 将使用 {effective_mode} Windows ACL 沙箱（部分限制，不限制网络和读取）；请审查本次命令。")
+                reason = f"{reason}；{shell_reason}" if reason else shell_reason
             decision = self.registry.pre_execute(invocation, required_approval=reason)
             if decision.kind != DecisionKind.ALLOW:
                 result = {"error": decision.reason or ("工具调用已取消" if decision.kind == DecisionKind.CANCEL else "前置策略拒绝"),

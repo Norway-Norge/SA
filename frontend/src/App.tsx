@@ -43,7 +43,7 @@ function personaLabel(name: string) {
   return name;
 }
 
-type Health = { ok: boolean; configured: boolean; workspace?: string | null; model?: string; tools?: string[]; context_window?: number | null };
+type Health = { ok: boolean; configured: boolean; workspace?: string | null; model?: string; tools?: string[]; context_window?: number | null; docker_diagnostic?: { available: boolean; stage: string; reason?: string; exit_code?: number; errno?: number | null; winerror?: number | null } };
 
 type ConversationState = { version: 1; activeId: string; sessions: Session[] };
 
@@ -934,6 +934,7 @@ function App() {
                 {skillCatalog.truncated && <p className="skill-issue">扫描数量达到上限，列表可能不完整。</p>}
               </>}
             </div>
+            {health?.docker_diagnostic && !health.docker_diagnostic.available && <div className="inspector-section"><div className="section-heading"><span>Docker 诊断</span></div><p className="sandbox-note">检查阶段：{health.docker_diagnostic.stage}；原因：{health.docker_diagnostic.reason}{health.docker_diagnostic.exit_code != null ? `；退出码：${health.docker_diagnostic.exit_code}` : ""}{health.docker_diagnostic.winerror != null ? `；Windows 错误码：${health.docker_diagnostic.winerror}` : ""}{health.docker_diagnostic.errno != null ? `；errno：${health.docker_diagnostic.errno}` : ""}</p></div>}
             {health?.tools?.includes("run_tests") && <div className="inspector-section"><div className="section-heading"><span>测试沙箱</span></div><p className="sandbox-note">重建后，下次测试将使用最新工作区快照。</p><button className="sandbox-reset" disabled={busy || !active?.serverId} onClick={() => void resetSandbox()}>重建当前会话沙箱</button></div>}
             <div className="inspector-section activity-section"><div className="section-heading"><span>本轮活动</span><Clock3 size={14} /></div>{active?.messages.some((message) => message.tools?.length) ? <div className="activity-line"><span className="activity-marker" /><div><strong>工具调用已记录</strong><span>具体结果由会话回复说明</span></div></div> : <div className="activity-empty"><span>发送消息后，这里会显示本轮运行状态。</span></div>}</div>
             <div className="inspector-footer"><ShieldCheck size={14} /><span>本地运行 · 策略校验 · 最小权限</span></div>

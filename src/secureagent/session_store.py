@@ -319,8 +319,10 @@ class SessionStore:
         self._append_record(path, record)
 
     def _append_record(self, path: Path, record: dict[str, Any]) -> None:
+        stage = "prepare_directory"
         try:
             path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            stage = "inspect_existing"
             if path.exists():
                 content = path.read_bytes()
                 if content and not content.endswith(b"\n"):
@@ -328,18 +330,27 @@ class SessionStore:
                     try:
                         json.loads(content[line_start:])
                     except (UnicodeDecodeError, json.JSONDecodeError):
+                        stage = "repair_incomplete_record"
                         with path.open("r+b") as session_file:
                             session_file.truncate(line_start)
                     else:
+                        stage = "append_newline"
                         with path.open("ab") as session_file:
                             session_file.write(b"\n")
+            stage = "open_append"
             descriptor = os.open(path, os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
             with os.fdopen(descriptor, "a", encoding="utf-8", newline="") as session_file:
+                stage = "write_record"
                 session_file.write(json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n")
+                stage = "flush"
                 session_file.flush()
+                stage = "fsync"
                 os.fsync(session_file.fileno())
         except OSError as exc:
-            raise SessionStoreError("无法写入会话日志") from exc
+            raise SessionStoreError(
+                f"无法写入会话日志（阶段={stage}，异常={type(exc).__name__}，"
+                f"errno={exc.errno}，winerror={getattr(exc, 'winerror', None)}）"
+            ) from exc
 
     @staticmethod
     def _metadata(records: list[dict[str, Any]]) -> tuple[str | None, bool]:

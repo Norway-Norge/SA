@@ -31,7 +31,7 @@ from secureagent.security.workspace import Workspace, WorkspaceError
 from secureagent.session_store import SessionStore, SessionStoreError, approval_outcome, display_tool_event, tool_process
 from secureagent.runtime.composition import create_dispatcher
 from secureagent.plugins.security.web_approval import WebApprovalRegistry, approval_delivery, install as install_web_approval
-from secureagent.capabilities.testing.shell import sandbox_available
+from secureagent.capabilities.testing.shell import sandbox_available, sandbox_diagnostic
 from secureagent.workspaces import WorkspaceRegistry, choose_directory, workspace_storage
 from secureagent.capabilities.skills.discovery import discover_skills
 
@@ -298,7 +298,8 @@ def health() -> dict[str, Any]:
     if web_fetch_enabled():
         tools.append("web_fetch")
     image = os.environ.get("SA_SANDBOX_IMAGE") or None
-    if image and sandbox_available(image):
+    docker_diagnostic = sandbox_diagnostic(image)
+    if docker_diagnostic["available"]:
         tools.extend(["run_tests", "run_inline_tests"])
     raw_context_window = os.environ.get("SA_CONTEXT_WINDOW", "")
     context_window = int(raw_context_window) if raw_context_window.isascii() and raw_context_window.isdecimal() and len(raw_context_window) <= 9 and int(raw_context_window) > 0 else None
@@ -311,6 +312,7 @@ def health() -> dict[str, Any]:
         "sandbox_mode": agent.dispatcher.policy.resolve().mode if agent is not None else
                         os.environ.get("SA_SANDBOX_MODE", "workspace-write"),
         "tools": tools,
+        "docker_diagnostic": docker_diagnostic,
     }
 
 

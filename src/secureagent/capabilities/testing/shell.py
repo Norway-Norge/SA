@@ -18,18 +18,30 @@ from pathlib import Path
 from secureagent.security.workspace import Workspace, is_link_or_reparse
 
 
-def sandbox_available(image: str | None) -> bool:
+def sandbox_diagnostic(image: str | None) -> dict:
+    """Report a bounded Docker check without exposing command output or config."""
     if not image or image.startswith("-") or "," in image:
-        return False
-    try:
-        for args in (["docker", "info"], ["docker", "image", "inspect", image]):
-            result = subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        return {"available": False, "stage": "configuration", "reason": "missing_or_invalid_image"}
+    for stage, args in (("docker_info", ["docker", "info"]),
+                        ("image_inspect", ["docker", "image", "inspect", image])):
+        try:
+            result = subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                                     timeout=10, check=False)
-            if result.returncode:
-                return False
-        return True
-    except (OSError, subprocess.TimeoutExpired):
-        return False
+        except subprocess.TimeoutExpired:
+            return {"available": False, "stage": stage, "reason": "timeout"}
+        except OSError as exc:
+            return {"available": False, "stage": stage, "reason": "process_error",
+                    "exception": type(exc).__name__, "errno": exc.errno,
+                    "winerror": getattr(exc, "winerror", None)}
+        if result.returncode:
+            error = (result.stderr or b"").lower()
+            reason = "permission_denied" if b"permission denied" in error or b"access is denied" in error else "command_failed"
+            return {"available": False, "stage": stage, "reason": reason, "exit_code": result.returncode}
+    return {"available": True, "stage": "complete"}
+
+
+def sandbox_available(image: str | None) -> bool:
+    return sandbox_diagnostic(image)["available"]
 
 
 def run_tests(workspace: Workspace, path: str, runner: str, image: str) -> dict:
