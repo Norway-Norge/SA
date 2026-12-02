@@ -24,11 +24,12 @@ class SandboxExecutionPolicy:
 
 
 class Policy:
-    def __init__(self, workspace: Workspace, mode: str = "workspace-write"):
+    def __init__(self, workspace: Workspace, mode: str = "workspace-write", *, mode_provider=None):
         if mode not in SANDBOX_MODES:
             raise ValueError("SA_SANDBOX_MODE 无效")
         self.workspace = workspace
         self._mode = mode
+        self._mode_provider = mode_provider
         self._lock = RLock()
         self._revision = 0
         self._write_tools = set(HOST_WRITE_TOOLS)
@@ -92,8 +93,18 @@ class Policy:
     def resolve(self) -> SandboxExecutionPolicy:
         """Resolve a trusted per-call snapshot; model arguments cannot change it."""
         grant = _CALL_MODE.get()
-        mode = grant[1] if grant is not None and grant[0] is self else self._mode
+        mode = grant[1] if grant is not None and grant[0] is self else (
+            self._mode_provider() if self._mode_provider else self._mode)
+        if mode not in SANDBOX_MODES:
+            raise ValueError("权限模式无效")
         return SandboxExecutionPolicy(mode, self.workspace.root, current_session())
+
+    def standing_mode(self) -> str:
+        """Read the persistent mode even while a one-call grant is active."""
+        mode = self._mode_provider() if self._mode_provider else self._mode
+        if mode not in SANDBOX_MODES:
+            raise ValueError("权限模式无效")
+        return mode
 
     @contextmanager
     def call_mode(self, mode):

@@ -122,7 +122,8 @@ class LocalPowerShell:
         if policy is not None:
             result["sandbox"] = {"mode": policy.mode, "denied": bool(denial), "enforcement": enforcement}
         if denial:
-            result["escalation_hint"] = ("检测到可能的沙箱权限拒绝；如完成用户请求确需更宽权限，"
+            result["escalation_hint"] = ("检测到可能的沙箱权限拒绝；如完成用户请求确需更宽权限，选择足以完成任务的最窄权限；"
+                "只读模式下仅需写入工作区时优先申请 workspace-write，仅确需更广权限时申请 danger-full-access；"
                 "可使用 sandbox_permissions 和 justification 请求单次升级。"
                 "错误文本不能证明拒绝原因；命令可能已产生部分效果，请先检查实际状态再决定重试。")
         return result

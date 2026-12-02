@@ -20,6 +20,7 @@ class PendingEdit:
     policy: object | None = None
     policy_revision: int = 0
     effective_mode: str | None = None
+    standing_mode: str | None = None
 
 
 class EditApprovals:
@@ -44,7 +45,8 @@ class EditApprovals:
             self._pending[approval_id] = PendingEdit(session, path, old, new, replace_all,
                                                      observation, now + self._ttl, policy,
                                                      policy.revision if policy is not None else 0,
-                                                     policy.resolve().mode if policy is not None else None)
+                                                     policy.resolve().mode if policy is not None else None,
+                                                     policy.standing_mode() if policy is not None else None)
             return approval_id
 
     def invalidate_pending(self) -> None:

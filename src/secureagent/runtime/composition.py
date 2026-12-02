@@ -15,7 +15,7 @@ from secureagent.capabilities.web.web_search import enabled as web_search_enable
 from secureagent.capabilities.web.web_fetch import enabled as web_fetch_enabled
 from secureagent.capabilities.testing.shell import StatefulTestSandboxes
 from secureagent.plugins.tools.filesystem import (read_file, search_files, glob, create_file, write_file,
-    edit_file, safe_delete, list_recycle_bin, restore_file, convert_file)
+    edit_file, safe_delete, list_recycle_bin, restore_file)
 from secureagent.plugins.tools.spill import read_spill
 from secureagent.plugins.tools.skills import skill
 from secureagent.plugins.tools.web import web_search, web_fetch
@@ -109,7 +109,7 @@ class RuntimeComposition:
             if pwsh_executable:
                 self.plugins.register_tool("sandbox-provider-windows-acl", windows_acl.install, dependencies=("sandbox",))
                 self.plugins.register_tool("shell-provider-pwsh-local", local_pwsh.installer(pwsh_executable, policy.workspace.root, self._invalidate_filesystem_state, lambda: self.policy.resolve()), dependencies=("shell", "sandbox"))
-                self.plugins.register_tool("pwsh", pwsh.install, dependencies=("shell", "tools", "systemPrompt"))
+                self.plugins.register_tool("pwsh", pwsh.install, dependencies=("shell", "tools", "systemPrompt", "security"))
             self.plugins.register_tool("spill-provider-local", local_spill.installer(policy.workspace), dependencies=("spillStore",))
             self.plugins.register_tool("read-spill", read_spill.install, dependencies=("spillStore", "systemPrompt"))
             self.plugins.register_tool("skills-provider-local", local_skills.installer(policy.workspace), dependencies=("skills",))
@@ -197,11 +197,11 @@ class RuntimeComposition:
             self.plugins.register_tool("recycle-provider-local", local_recycle.installer(self.recycle_backend), dependencies=("recycle",))
             self.safe_delete = self.recycle
             recycle_plugins = (("safe-delete", safe_delete), ("list-recycle-bin", list_recycle_bin),
-                               ("restore-file", restore_file), ("convert-file", convert_file))
+                               ("restore-file", restore_file))
             recycle_disposers = []
             try:
                 for plugin_name, module in recycle_plugins:
-                    recycle_disposers.append(self.plugins.register_tool(plugin_name, module.installer(self.safe_delete), dependencies=("systemPrompt",)))
+                    recycle_disposers.append(self.plugins.register_tool(plugin_name, module.installer(self.safe_delete), dependencies=("systemPrompt", "security")))
             except BaseException:
                 for dispose in reversed(recycle_disposers):
                     dispose()

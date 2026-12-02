@@ -185,6 +185,8 @@ function App() {
   const [liveApproval, setLiveApproval] = useState<LiveApproval | null>(null);
   const [approvalSubmitting, setApprovalSubmitting] = useState(false);
   const [health, setHealth] = useState<Health | null>(null);
+  const [permissionMode, setPermissionMode] = useState("");
+  const [permissionSaving, setPermissionSaving] = useState(false);
   const [healthError, setHealthError] = useState("");
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [selectedWorkspace, setSelectedWorkspace] = useState<string | null>(null);
@@ -299,6 +301,32 @@ function App() {
     : `上次模型调用 ${used.toLocaleString()} tokens；当前模型窗口未配置或与记录不一致。`;
   const activeWorkspace = workspaces.find((workspace) => workspace.id === active?.workspaceId);
   const personaWorkspace = active?.workspaceId ?? null;
+  useEffect(() => {
+    let mounted = true;
+    const refresh = () => fetch("/api/permission-mode").then(async (response) => {
+      if (!response.ok) throw new Error("无法读取权限配置");
+      const data = await response.json() as { mode: string };
+      if (mounted) setPermissionMode(data.mode);
+    }).catch(() => { if (mounted) setPermissionMode(""); });
+    void refresh();
+    window.addEventListener("focus", refresh);
+    return () => { mounted = false; window.removeEventListener("focus", refresh); };
+  }, []);
+
+  async function changePermissionMode(mode: string) {
+    setPermissionSaving(true);
+    try {
+      const response = await fetch("/api/permission-mode", {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode }),
+      });
+      if (!response.ok) throw new Error("无法保存权限模式，请检查配置文件。");
+      const data = await response.json() as { mode: string };
+      setPermissionMode(data.mode);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "无法保存权限模式。");
+    } finally { setPermissionSaving(false); }
+  }
+
   const personaAvailable = Boolean(active?.workspaceId || active?.serverId);
   const personaScopeRef = useRef(personaWorkspace);
   personaScopeRef.current = personaWorkspace;
@@ -365,7 +393,7 @@ function App() {
     if (!active?.serverId) return;
     let cancelled = false;
     const pending = active.messages.flatMap((message) => message.tools || [])
-      .filter((tool) => ["edit_file", "safe_delete", "restore_file", "convert_file", "send_email"].includes(tool.name) && tool.result?.status === "REVIEW" && typeof tool.result.approval_id === "string");
+      .filter((tool) => ["edit_file", "safe_delete", "restore_file", "send_email"].includes(tool.name) && tool.result?.status === "REVIEW" && typeof tool.result.approval_id === "string");
     if (!pending.length) return;
     Promise.all(pending.map(async (tool) => {
       const id = String(tool.result?.approval_id);
@@ -728,7 +756,6 @@ function App() {
     { name: "safe_delete", label: "安全删除", detail: "文件或目录 · 需要审批", icon: FileSearch },
     { name: "list_recycle_bin", label: "查看回收区", detail: "列出本会话文件", icon: FileSearch },
     { name: "restore_file", label: "恢复文件或目录", detail: "恢复原路径 · 需要审批", icon: FileSearch },
-    { name: "convert_file", label: "转换文件", detail: "新建目标并回收原文件 · 需要审批", icon: FileSearch },
     { name: "run_tests", label: "运行测试", detail: "Docker 隔离 · 可选启用", icon: TerminalSquare },
     { name: "run_inline_tests", label: "测试临时代码", detail: "一次性容器 · 不写入工作区", icon: TerminalSquare },
   ];
@@ -774,6 +801,16 @@ function App() {
           <button className="icon-button mobile-menu" onClick={() => setSidebarOpen((value) => !value)} aria-label="打开导航"><Menu size={19} /></button>
           <div className="crumbs"><strong>{active?.title || "新对话"}</strong></div>
           <div className="topbar-actions">
+            <label className="persona-select" title="所有工作区共享；对后续调用生效">
+              <span>权限模式（全局）</span>
+              <select aria-label="权限模式（全局）" value={permissionMode} disabled={!permissionMode || permissionSaving || busy}
+                onChange={(event) => void changePermissionMode(event.target.value)}>
+                {!permissionMode && <option value="">加载失败</option>}
+                <option value="read-only">只读</option>
+                <option value="workspace-write">工作区修改</option>
+                <option value="danger-full-access">完全权限</option>
+              </select>
+            </label>
             <label className="persona-select" title={personaError || `${personaWorkspace ? "同一工作区的会话" : "未分组会话"}共享此设置，重启后恢复配置默认值`}>
               <span>人格（{personaWorkspace ? "工作区" : "未分组会话"}共享）</span>
               <select aria-label={`回复人格（${personaWorkspace ? "工作区" : "未分组会话"}共享）`} value={personas?.selected ?? ""}
@@ -819,7 +856,7 @@ function App() {
                           img: ({ alt }) => <span>{alt || "图片"}</span>,
                           table: ({ children }) => <div className="markdown-table-wrap"><table>{children}</table></div>,
                         }}>{message.content}</ReactMarkdown> : message.content}</div>
-                        {message.tools?.filter((tool) => ["edit_file", "safe_delete", "restore_file", "convert_file", "send_email"].includes(tool.name) && tool.result?.status === "REVIEW" && typeof tool.result.approval_id === "string").map((tool, toolIndex) => (
+                        {message.tools?.filter((tool) => ["edit_file", "safe_delete", "restore_file", "send_email"].includes(tool.name) && tool.result?.status === "REVIEW" && typeof tool.result.approval_id === "string").map((tool, toolIndex) => (
                           <div key={`${tool.name}-${toolIndex}`}>
                           {tool.name === "edit_file" && tool.result?.status === "REVIEW" && typeof tool.result.approval_id === "string" && (
                             <div className="approval-card">
@@ -852,18 +889,6 @@ function App() {
                                 <button disabled={busy} onClick={() => void decideEdit(String(tool.result?.approval_id), false, false, true)}>拒绝</button>
                                 <button className="approval-allow" disabled={busy} onClick={() => void decideEdit(String(tool.result?.approval_id), true, false, true)}>允许发送</button>
                               </div></div></div>
-                          )}
-                          {tool.name === "convert_file" && tool.result?.status === "REVIEW" && typeof tool.result.approval_id === "string" && (
-                            <div className="approval-card">
-                              <div className="approval-heading"><span />等待审批</div>
-                              <div className="approval-body"><p>允许本次转换文件并将原文件移入回收区？</p>
-                              <div className="approval-detail"><div><span>源文件</span><pre>{String(tool.result.source_path ?? "")}</pre></div>
-                              <div><span>目标文件</span><pre>{String(tool.result.target_path ?? "")}</pre></div>
-                              <div><span>源内容</span><pre>{String(tool.result.original_content ?? "")}</pre></div>
-                              <div><span>转换后内容</span><pre>{String(tool.result.new_content ?? "")}</pre></div></div>
-                              <div className="approval-actions"><button disabled={busy} onClick={() => void decideEdit(String(tool.result?.approval_id), false, true)}>拒绝</button>
-                              <button className="approval-allow" disabled={busy} onClick={() => void decideEdit(String(tool.result?.approval_id), true, true)}>允许一次</button></div></div>
-                            </div>
                           )}
                           </div>
                         ))}

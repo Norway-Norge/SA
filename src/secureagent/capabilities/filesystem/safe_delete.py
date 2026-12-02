@@ -9,7 +9,6 @@ import sys
 import threading
 import time
 import uuid
-import tempfile
 from pathlib import Path
 
 from secureagent.security.observations import current_session
@@ -17,20 +16,15 @@ from secureagent.security.workspace import WorkspaceError, is_link_or_reparse
 from secureagent.security.recycle_access import resolve_delete_target, valid_recycle_id
 from secureagent.tools.spec import PATH, spec
 from secureagent.capabilities.filesystem.file_backend import file_version as _version, write_lock as _write_lock
-from secureagent.capabilities.filesystem.create_file import MAX_CREATE_BYTES
-from secureagent.capabilities.filesystem.edit_file import _observed_bytes
 from secureagent.capabilities.filesystem.file_service import local_observation_parts
 
 
-DELETE = spec("safe_delete", "申请将单个文件或目录移入回收区，必须等待用户审批。文件需先完整读取；目录会检查内容并展示清单。",
+DELETE = spec("safe_delete", "将单个文件或目录移入回收区，受限模式须审批，完全权限模式无需审批。文件需先完整读取；目录会检查内容并展示清单。",
               {"path": PATH}, ["path"])
 LIST = spec("list_recycle_bin", "列出当前会话移入回收区的文件、目录及其状态。", {}, [])
-RESTORE = spec("restore_file", "申请恢复当前会话回收区中的文件或目录到原位置；必须等待用户审批，不覆盖已有目标。",
+RESTORE = spec("restore_file", "恢复当前会话回收区中的文件或目录到原位置；受限模式须审批，完全权限模式无需审批，不覆盖已有目标。",
                {"recycle_id": {"type": "string", "description": "回收记录标识"}}, ["recycle_id"])
-CONVERT = spec("convert_file", "将已完整读取的文件转换到新的路径，保留转换后完整文本并将原文件移入回收区。需要用户审批，不执行文件。目标不得已存在，父目录必须存在。",
-               {"source_path": PATH, "target_path": PATH,
-                "content": {"type": "string", "description": "转换后文件的完整 UTF-8 内容。"}},
-               ["source_path", "target_path", "content"])
+
 
 
 class SafeDeleteOperations:
@@ -204,7 +198,7 @@ class SafeDeleteOperations:
             except OSError:
                 pass
 
-    def _propose(self, action, path, version, identity, recycle_id=None, preview=None, total_bytes=None, extra=None):
+    def _propose(self, action, path, version, identity, recycle_id=None, preview=None, total_bytes=None):
         session = current_session()
         if not session:
             return {"error": "缺少会话，无法申请审批"}
@@ -215,42 +209,14 @@ class SafeDeleteOperations:
             if len(self._pending) >= 256:
                 return {"error": "待审批请求过多"}
             key = secrets.token_urlsafe(24)
-            recycle_id = uuid.uuid4().hex if action in {"delete", "delete_directory", "convert"} else recycle_id
+            recycle_id = uuid.uuid4().hex if action in {"delete", "delete_directory"} else recycle_id
             self._pending[key] = {"action": action, "path": path, "version": version, "identity": identity,
                                   "session": session, "recycle_id": recycle_id, "expires": now + 600}
-            if extra:
-                self._pending[key].update(extra)
         response = {"status": "REVIEW", "approval_id": key, "action": action, "path": path,
                     "recycle_id": recycle_id, "message": "操作尚未执行，等待用户审批"}
         if preview is not None:
             response.update({"entries": preview, "entry_count": len(preview), "total_bytes": total_bytes})
         return response
-
-    def propose_convert(self, source_path, target_path, content):
-        if len(source_path) > 1024 or len(target_path) > 1024 or len(content.encode("utf-8")) > MAX_CREATE_BYTES:
-            return {"error": "路径或转换内容超过大小限制"}
-        allowed, reason = self.authorize("convert_file", {"source_path": source_path, "target_path": target_path})
-        if not allowed:
-            return {"code": "DENIED", "error": reason}
-        source = self.policy.workspace.resolve(source_path)
-        observation = self.observations.get(str(source))
-        if observation is None or not observation.complete:
-            return {"code": "NOT_OBSERVED", "error": "请先在当前会话完整读取源文件"}
-        local_version = local_observation_parts(observation)
-        before = _observed_bytes(source, observation)
-        if before is None or local_version is None or _version(source) != local_version:
-            return {"code": "STALE_VERSION", "error": "源文件已变化，请重新读取"}
-        try:
-            original = before.decode("utf-8")
-        except UnicodeDecodeError:
-            return {"error": "源文件不是 UTF-8 文本"}
-        result = self._propose("convert", source_path, local_version[0], local_version[1],
-                               extra={"target_path": target_path, "content": content})
-        if result.get("status") == "REVIEW":
-            result.update({"source_path": source_path, "target_path": target_path,
-                           "original_content": original, "new_content": content,
-                           "message": "转换尚未执行；批准后创建目标并将源文件移入回收区"})
-        return result
 
     def propose_delete(self, path):
         allowed, reason = self.authorize("safe_delete", {"path": path})
@@ -345,9 +311,6 @@ class SafeDeleteOperations:
                 except Exception:
                     result = {"status": "UNKNOWN", "recycle_id": item["recycle_id"],
                               "error": "执行结果未知，请检查原文件和回收区，不要自动重试"}
-                    if item["action"] == "convert":
-                        result.update({"source_path": item["path"], "target_path": item["target_path"],
-                                       "error": "转换结果未知，请检查源文件、目标文件和回收区，不要自动重试"})
             self._results[approval_id] = (session, result, time.monotonic() + 600)
             return result
 
@@ -363,8 +326,6 @@ class SafeDeleteOperations:
 
     def _commit(self, item):
         action, path = item["action"], item["path"]
-        if action == "convert":
-            return self._commit_convert(item)
         deleting = action in {"delete", "delete_directory"}
         allowed, reason = self.authorize("safe_delete" if deleting else "restore_file",
                                                 {"path": path} if deleting else {"recycle_id": item["recycle_id"]})
@@ -450,61 +411,3 @@ class SafeDeleteOperations:
         record["state"] = "RESTORED"
         self._save(folder, record)
         return {"status": "RESTORED", "path": path, "recycle_id": recycle_id}
-
-    def _commit_convert(self, item):
-        source_path, target_path = item["path"], item["target_path"]
-        args = {"source_path": source_path, "target_path": target_path}
-        allowed, reason = self.authorize("convert_file", args)
-        if not allowed:
-            return {"code": "DENIED", "error": reason}
-        allowed, reason = self.authorize("safe_delete", {"path": source_path})
-        if not allowed:
-            return {"code": "DENIED", "error": reason}
-        source = self.policy.workspace.resolve(source_path)
-        target = self.policy.workspace.resolve_new_file(target_path)
-        expected = (item["version"], item["identity"])
-        if _version(source) != expected:
-            return {"code": "STALE_VERSION", "error": "源文件已变化，请重新读取并申请审批"}
-        root = self._trash(create=True)
-        folder = root / item["recycle_id"]
-        folder.mkdir(mode=0o700)
-        record = {"id": item["recycle_id"], "session": item["session"], "path": source_path,
-                  "target_path": target_path, "version": item["version"], "state": "PREPARED"}
-        self._save(folder, record)
-        descriptor, staged = tempfile.mkstemp(prefix=".sa-convert-", dir=target.parent)
-        try:
-            with os.fdopen(descriptor, "wb") as stream:
-                stream.write(item["content"].encode("utf-8"))
-                stream.flush()
-                os.fsync(stream.fileno())
-            staged_version = _version(Path(staged))
-            allowed, reason = self.authorize("convert_file", args)
-            if not allowed:
-                return {"code": "DENIED", "error": reason}
-            if (self.policy.workspace.resolve(source_path) != source or _version(source) != expected
-                    or self.policy.workspace.resolve_new_file(target_path) != target):
-                return {"code": "STALE_VERSION", "error": "源文件或目标路径已变化"}
-            record["state"] = "PUBLISHING"
-            self._save(folder, record)
-            os.link(staged, target)
-            record["state"] = "DESTINATION_PUBLISHED"
-            self._save(folder, record)
-            published_version = _version(target)
-            allowed, reason = self.authorize("safe_delete", {"path": source_path})
-            if (not allowed or self.policy.workspace.resolve(source_path) != source or _version(source) != expected
-                    or self.policy.workspace.resolve(target_path) != target or not published_version
-                    or not staged_version or published_version[0] != staged_version[0]
-                    or _version(target) != published_version):
-                return {"status": "PARTIAL", "recycle_id": item["recycle_id"], "target_path": target_path,
-                        "error": "目标已创建，但源文件未移走；请检查两个文件后再操作"}
-            os.rename(source, folder / "payload")
-            self.observations.invalidate(str(source))
-            record["state"] = "CONVERTED"
-            self._save(folder, record)
-            return {"status": "CONVERTED", "source_path": source_path, "target_path": target_path,
-                    "recycle_id": item["recycle_id"]}
-        finally:
-            try:
-                os.unlink(staged)
-            except OSError:
-                pass

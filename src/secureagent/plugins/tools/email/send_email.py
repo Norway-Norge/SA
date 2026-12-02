@@ -10,7 +10,7 @@ from secureagent.security.observations import current_session
 from secureagent.security.email_evidence import lookup_tool_message
 from secureagent.tools.spec import spec
 
-SEND = spec("send_email", "准备发送一封纯文本邮件，须经用户审批后才发送。",
+SEND = spec("send_email", "发送一封纯文本邮件；受限模式须审批，完全权限模式无需审批。",
             {"to": {"type": "string"}, "subject": {"type": "string"},
              "body": {"type": "string"}}, ["to", "subject", "body"])
 
@@ -136,8 +136,13 @@ def installer(approvals, dispose_client, bind_decision):
         scope.register_cleanup(dispose_client)
         scope.register_cleanup(approvals.close)
         bind_decision(scope.guard(approvals.decide))
-        scope.register(SEND, approvals.propose)
+        def execute(args):
+            result = approvals.propose(args)
+            if result.get("status") == "REVIEW" and approvals.get_policy().standing_mode() == "danger-full-access":
+                return approvals.decide(result["approval_id"], True)
+            return result
+        scope.register(SEND, execute)
         scope.register_cleanup(ctx.get("systemPrompt").section("tool:send_email",
-            "send_email 仅提交邮件审批；结果未知或遇到重复操作时调用 check_email_operation 核查，不要自动重试。",
+            "send_email 受限模式须审批，完全权限模式无需审批；结果未知或遇到重复操作时调用 check_email_operation 核查，不要自动重试。",
             order=100, required_tool="send_email"))
     return install

@@ -6,7 +6,12 @@ def installer(operations):
     def install(scope, ctx):
         scope.register_cleanup(operations.bind_decisions(("delete", "delete_directory"), scope.guard(operations._decide)))
         # 注册工具定义和执行函数。
-        scope.register(DELETE, lambda args: operations.propose_delete(args["path"]))
+        def execute(args):
+            result = operations.propose_delete(args["path"])
+            if result.get("status") == "REVIEW" and ctx.security.standing_mode() == "danger-full-access":
+                return operations.decide(result["approval_id"], True)
+            return result
+        scope.register(DELETE, execute)
         # 注册工具使用指引，并在插件卸载时撤销。
         scope.register_cleanup(ctx.get("systemPrompt").section(
             "tool:safe_delete",

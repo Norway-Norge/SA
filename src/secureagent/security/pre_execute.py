@@ -111,7 +111,7 @@ class PreExecutePolicies:
         with self._lock:
             self._revision += 1
 
-    def evaluate(self, invocation, ctx, *, required_approval=None):
+    def evaluate(self, invocation, ctx, *, required_approval=None, skip_approval=False):
         with self._lock:
             hooks, approval, revision = tuple(self._hooks), self._approval, self._revision
 
@@ -148,11 +148,12 @@ class PreExecutePolicies:
             elif decision.kind == DecisionKind.ASK and required_approval is not None:
                 decision = PreExecuteDecision(DecisionKind.ASK, required_approval + "；" + decision.reason)
             if decision.kind == DecisionKind.ASK:
-                if approval is None or invocation.session_id is None:
-                    return PreExecuteDecision(DecisionKind.DENY, "通用审批不可用，工具调用已拒绝")
-                # Only an explicit True from the trusted handler grants this call once.
-                if approval[1](invocation, decision.reason) is not True:
-                    return PreExecuteDecision(DecisionKind.DENY, "工具调用未获批准")
+                if not skip_approval:
+                    if approval is None or invocation.session_id is None:
+                        return PreExecuteDecision(DecisionKind.DENY, "通用审批不可用，工具调用已拒绝")
+                    # Only an explicit True from the trusted handler grants this call once.
+                    if approval[1](invocation, decision.reason) is not True:
+                        return PreExecuteDecision(DecisionKind.DENY, "工具调用未获批准")
                 decision = PreExecuteDecision(DecisionKind.ALLOW)
             with self._lock:
                 if revision != self._revision:

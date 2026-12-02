@@ -10,7 +10,6 @@ PATH_FIELDS = {
     "write_file": ("path",),
     "edit_file": ("path",),
     "safe_delete": ("path",),
-    "convert_file": ("source_path", "target_path"),
 }
 
 

@@ -19,8 +19,3 @@ def valid_recycle_id(value):
         return isinstance(value, str) and uuid.UUID(value).hex == value
     except (ValueError, AttributeError):
         return False
-
-
-def authorize_conversion(workspace, args):
-    workspace.resolve(args["source_path"])
-    workspace.resolve_new_file(args["target_path"])

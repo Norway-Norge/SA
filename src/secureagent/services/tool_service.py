@@ -32,8 +32,9 @@ class ToolRegistryService(Service):
     def register_pre_execute_approval(self, handler):
         return self._pre_execute.register_approval(handler)
 
-    def pre_execute(self, invocation, *, required_approval=None):
-        return self._pre_execute.evaluate(invocation, self.ctx, required_approval=required_approval)
+    def pre_execute(self, invocation, *, required_approval=None, skip_approval=False):
+        return self._pre_execute.evaluate(invocation, self.ctx, required_approval=required_approval,
+                                          skip_approval=skip_approval)
 
     def register_authorizer(self, guard):
         """Install the required authorization owner; its absence denies calls."""

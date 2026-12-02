@@ -14,6 +14,7 @@ from openai import APIError, APIConnectionError
 from secureagent.agent.graph import Agent
 from secureagent.agent.model import ChatModel
 from secureagent.security.policy import Policy
+from secureagent.security.permission_config import read_mode
 from secureagent.security.observations import read_session
 from secureagent.security.workspace import Workspace, WorkspaceError
 from secureagent.runtime.composition import create_dispatcher
@@ -24,12 +25,17 @@ from secureagent.capabilities.testing.shell import sandbox_available
 def main(argv: list[str] | None = None) -> int:
     load_dotenv()
     parser = argparse.ArgumentParser(description="SecureAgent 单 Agent 命令行助手")
-    parser.add_argument("--workspace", required=True, type=Path, help="授权读取的工作区")
+    parser.add_argument("--workspace", type=Path, help="授权读取的工作区；未指定时使用 SA_WORKSPACE")
     parser.add_argument("--prompt", help="单次任务；不指定时进入多轮对话")
     parser.add_argument("--sandbox-image", help="本机已有的、可信的测试容器镜像；提供后才启用隔离测试工具")
     parser.add_argument("--sandbox-mode", choices=("read-only", "workspace-write", "danger-full-access"),
-                        default=os.environ.get("SA_SANDBOX_MODE", "workspace-write"), help="宿主文件操作策略模式")
+                        default=None, help="宿主文件操作策略模式；未指定时使用权限配置")
     args = parser.parse_args(argv)
+    if args.workspace is None:
+        configured_workspace = os.environ.get("SA_WORKSPACE", "").strip()
+        if not configured_workspace:
+            parser.error("请指定 --workspace 或设置 SA_WORKSPACE。")
+        args.workspace = Path(configured_workspace)
     api_key = os.environ.get("SA_API_KEY")
     model_name = os.environ.get("SA_MODEL")
     if not api_key or not model_name:
@@ -46,9 +52,10 @@ def main(argv: list[str] | None = None) -> int:
         image = None
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
     try:
-        policy = Policy(workspace, args.sandbox_mode)
+        mode = args.sandbox_mode or read_mode()
+        policy = Policy(workspace, mode, mode_provider=read_mode if args.sandbox_mode is None else None)
     except ValueError:
-        print("SA_SANDBOX_MODE 无效。", file=sys.stderr)
+        print("权限配置无效，请检查权限配置文件。", file=sys.stderr)
         return 2
     model = ChatModel(api_key=api_key, model=model_name, base_url=os.environ.get("SA_BASE_URL") or None)
     agent = Agent(model, create_dispatcher(policy, image))
@@ -106,7 +113,7 @@ def main(argv: list[str] | None = None) -> int:
                     print("目录清单：" + json.dumps(result.get("entries", []), ensure_ascii=False))
                 approved = input("批准此操作？输入 yes 批准，其他输入拒绝：").strip().lower() == "yes"
                 with read_session(session_id):
-                    if tool_name in {"safe_delete", "restore_file", "convert_file"}:
+                    if tool_name in {"safe_delete", "restore_file"}:
                         decision = agent.dispatcher.safe_delete.decide(result["approval_id"], approved)
                     elif tool_name == "send_email":
                         decision = agent.dispatcher.decide_email(result["approval_id"], approved)

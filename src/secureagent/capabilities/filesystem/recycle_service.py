@@ -20,7 +20,7 @@ class RecycleService(Service):
 
     def register_provider(self, name, provider):
         methods = ("bind_decisions", "_decide",
-                   "propose_delete", "propose_restore", "propose_convert", "list_items", "decide", "status")
+                   "propose_delete", "propose_restore", "list_items", "decide", "status")
         if (not isinstance(name, str) or not name.strip()
                 or any(not callable(getattr(provider, method, None)) for method in methods)):
             raise ValueError("回收站 provider 无效")
@@ -77,9 +77,6 @@ class RecycleService(Service):
 
     def propose_restore(self, recycle_id):
         return self._call("propose_restore", recycle_id)
-
-    def propose_convert(self, source_path, target_path, content):
-        return self._call("propose_convert", source_path, target_path, content)
 
     def list_items(self):
         return self._call("list_items")

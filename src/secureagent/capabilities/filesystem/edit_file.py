@@ -2,7 +2,7 @@
 
 from secureagent.tools.spec import spec
 
-EDIT = spec("edit_file", "在已完整读取的文件中精确替换文字。提交后必须等待用户审批。默认要求原文只匹配一次。",
+EDIT = spec("edit_file", "在已完整读取的文件中精确替换文字。受限模式须审批，完全权限模式无需审批。默认要求原文只匹配一次。",
             {"path": {"type": "string", "description": "绝对路径或相对于工作区的路径；修改范围受权限控制。"}, "old_string": {"type": "string"}, "new_string": {"type": "string"},
              "replace_all": {"type": "boolean"},
              "sandbox_permissions": {"type": "string", "description": "需要单次提升时填写 workspace-write 或 danger-full-access。"},
@@ -102,7 +102,8 @@ def decide_edit(policy: Policy, observations: ObservationStore, approvals: EditA
             check = authorize or policy.authorize
             args = {"path": pending.path, "old_string": pending.old_string,
                     "new_string": pending.new_string, "replace_all": pending.replace_all}
-            if pending.policy is not policy or pending.policy_revision != policy.revision:
+            if (pending.policy is not policy or pending.policy_revision != policy.revision
+                    or pending.standing_mode != policy.standing_mode()):
                 result = {"error": "权限策略已变化，请重新申请", "code": "DENIED"}
             else:
                 with policy.call_mode(pending.effective_mode):

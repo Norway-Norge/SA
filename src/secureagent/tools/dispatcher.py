@@ -15,8 +15,8 @@ from secureagent.runtime.tool_result_event import emit_result
 
 log = logging.getLogger("secureagent.audit")
 FILESYSTEM_BOUND_TOOLS = frozenset({"read_file", "create_file", "write_file", "edit_file",
-                                    "safe_delete", "restore_file", "convert_file"})
-RECYCLE_TOOLS = frozenset({"safe_delete", "restore_file", "convert_file"})
+                                    "safe_delete", "restore_file"})
+RECYCLE_TOOLS = frozenset({"safe_delete", "restore_file"})
 
 
 class Dispatcher:
@@ -159,6 +159,11 @@ class Dispatcher:
             requested_mode = args.get("sandbox_permissions") if name in {"create_file", "write_file", "edit_file", "pwsh"} else None
             justification = args.get("justification", "") if name in {"create_file", "write_file", "edit_file", "pwsh"} else ""
             ranks = {"read-only": 0, "workspace-write": 1, "danger-full-access": 2}
+            # A direct file write in read-only mode asks for a one-call workspace grant.
+            if (requested_mode is None and not justification.strip() and policy_snapshot.mode == "read-only"
+                    and name in {"create_file", "write_file", "edit_file"}):
+                requested_mode = "workspace-write"
+                justification = "只读模式下修改工作区文件"
             if requested_mode is None:
                 if justification.strip():
                     raise ValueError("权限说明需要同时指定权限模式")
@@ -171,12 +176,13 @@ class Dispatcher:
                     raise ValueError("提升权限需要说明原因")
             reason = (f"请求本次操作从 {policy_snapshot.mode} 升级到 {requested_mode}：{justification.strip()}"
                       if upgraded else None)
-            if name == "pwsh":
+            if name == "pwsh" and policy_snapshot.mode != "danger-full-access":
                 effective_mode = requested_mode if upgraded else policy_snapshot.mode
                 shell_reason = ("PowerShell 将以宿主进程权限执行，请审查本次命令。" if effective_mode == "danger-full-access"
                                 else f"PowerShell 将使用 {effective_mode} Windows ACL 沙箱（部分限制，不限制网络和读取）；请审查本次命令。")
                 reason = f"{reason}；{shell_reason}" if reason else shell_reason
-            decision = self.registry.pre_execute(invocation, required_approval=reason)
+            full_access = policy_snapshot.mode == "danger-full-access"
+            decision = self.registry.pre_execute(invocation, required_approval=reason, skip_approval=full_access)
             if decision.kind != DecisionKind.ALLOW:
                 result = {"error": decision.reason or ("工具调用已取消" if decision.kind == DecisionKind.CANCEL else "前置策略拒绝"),
                           "code": "TOOL_CANCELLED" if decision.kind == DecisionKind.CANCEL else "TOOL_DENIED"}

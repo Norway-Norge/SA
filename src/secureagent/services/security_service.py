@@ -12,6 +12,13 @@ class SecurityService(Service):
     def authorize(self, name, args):
         return self._get_policy().authorize(name, args)
 
+    def standing_mode(self):
+        return self._get_policy().standing_mode()
+
+    def current_policy(self):
+        """Return the trusted mode and workspace snapshot for the current call."""
+        return self._get_policy().resolve()
+
     def register_entry_filter(self, callback):
         return self._get_policy().workspace.register_entry_filter(callback)
 

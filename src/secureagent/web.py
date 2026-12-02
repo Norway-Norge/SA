@@ -25,6 +25,7 @@ from secureagent.agent.reasoning import journal_events, reasoning_events, test_s
 from secureagent.agent.stream_redaction import StreamRedactor
 from secureagent.agent.model import ChatModel
 from secureagent.security.policy import Policy, SANDBOX_MODES
+from secureagent.security.permission_config import read_mode, write_mode
 from secureagent.security.observations import read_session
 from secureagent.security.email_evidence import email_evidence
 from secureagent.security.workspace import Workspace, WorkspaceError
@@ -130,6 +131,10 @@ class PersonaRequest(BaseModel):
     workspace_id: str | None = Field(default=None, max_length=64)
 
 
+class PermissionModeRequest(BaseModel):
+    mode: str = Field(min_length=1, max_length=32)
+
+
 def get_agent() -> Agent:
     global agent, workspace_path
     if agent is not None:
@@ -153,9 +158,9 @@ def get_agent() -> Agent:
     if image and not sandbox_available(image):
         image = None
     try:
-        policy = Policy(workspace, os.environ.get("SA_SANDBOX_MODE", "workspace-write"))
+        policy = Policy(workspace, read_mode(), mode_provider=read_mode)
     except ValueError as exc:
-        raise HTTPException(status_code=503, detail="SA_SANDBOX_MODE 无效。") from exc
+        raise HTTPException(status_code=503, detail="权限配置无效。") from exc
     model = ChatModel(api_key=api_key, model=model_name,
                       base_url=os.environ.get("SA_BASE_URL") or None)
     try:
@@ -197,7 +202,7 @@ def selected_agent(identity: str | None) -> Agent:
         if image and not sandbox_available(image):
             image = None
         try:
-            policy = Policy(Workspace(root), os.environ.get("SA_SANDBOX_MODE", "workspace-write"))
+            policy = Policy(Workspace(root), read_mode(), mode_provider=read_mode)
         except ValueError as exc:
             raise HTTPException(status_code=503, detail="工作区策略配置无效。") from exc
         model = ChatModel(api_key=api_key, model=model_name, base_url=os.environ.get("SA_BASE_URL") or None)
@@ -208,6 +213,25 @@ def selected_agent(identity: str | None) -> Agent:
 @app.get("/api/personas")
 def get_personas(workspace_id: str | None = None):
     return selected_agent(workspace_id).dispatcher.personas.snapshot()
+
+
+@app.get("/api/permission-mode")
+def get_permission_mode():
+    try:
+        return {"mode": read_mode()}
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail="权限配置无效。") from exc
+
+
+@app.put("/api/permission-mode")
+def set_permission_mode(request: PermissionModeRequest):
+    if request.mode not in SANDBOX_MODES:
+        raise HTTPException(status_code=400, detail="权限模式无效。")
+    try:
+        write_mode(request.mode)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=503, detail="无法保存权限配置。") from exc
+    return {"mode": request.mode}
 
 
 @app.put("/api/personas")
@@ -284,10 +308,14 @@ def list_workspace_skills(workspace_id: str) -> dict[str, Any]:
 
 @app.get("/api/health")
 def health() -> dict[str, Any]:
+    try:
+        permission_mode = read_mode()
+    except ValueError:
+        permission_mode = None
     configured = bool(os.environ.get("SA_API_KEY") and os.environ.get("SA_MODEL")
                       and (os.environ.get("SA_WORKSPACE") or workspace_registry.list())
-                      and os.environ.get("SA_SANDBOX_MODE", "workspace-write") in SANDBOX_MODES)
-    tools = ["skill", "read_spill", "read_file", "search_files", "glob", "create_file", "write_file", "edit_file", "safe_delete", "list_recycle_bin", "restore_file", "convert_file"]
+                      and permission_mode)
+    tools = ["skill", "read_spill", "read_file", "search_files", "glob", "create_file", "write_file", "edit_file", "safe_delete", "list_recycle_bin", "restore_file"]
     from secureagent.plugins.providers.shell.local_pwsh import resolve_powershell
     if resolve_powershell():
         tools.append("pwsh")
@@ -309,8 +337,7 @@ def health() -> dict[str, Any]:
         "workspace": str(workspace_path) if workspace_path else os.environ.get("SA_WORKSPACE"),
         "model": os.environ.get("SA_MODEL", ""),
         "context_window": context_window,
-        "sandbox_mode": agent.dispatcher.policy.resolve().mode if agent is not None else
-                        os.environ.get("SA_SANDBOX_MODE", "workspace-write"),
+        "sandbox_mode": permission_mode,
         "tools": tools,
         "docker_diagnostic": docker_diagnostic,
     }
