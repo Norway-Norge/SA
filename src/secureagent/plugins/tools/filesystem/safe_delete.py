@@ -1,5 +1,6 @@
 """Install the safe_delete tool."""
 from secureagent.capabilities.filesystem.safe_delete import DELETE
+from secureagent.plugins.tools.filesystem.recycle_context import local_recycle_operation
 
 
 def installer(operations):
@@ -11,7 +12,7 @@ def installer(operations):
             if result.get("status") == "REVIEW" and ctx.security.standing_mode() == "danger-full-access":
                 return operations.decide(result["approval_id"], True)
             return result
-        scope.register(DELETE, execute)
+        scope.register(DELETE, execute, execution_context=lambda: local_recycle_operation(ctx.fs))
         # 注册工具使用指引，并在插件卸载时撤销。
         scope.register_cleanup(ctx.get("systemPrompt").section(
             "tool:safe_delete",

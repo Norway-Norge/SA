@@ -313,6 +313,9 @@ kbd { margin-left: auto; padding: 2px 4px; border: 1px solid #dfe3e9; border-rad
 .workspace-row svg { flex: 0 0 auto; color: #858e9a; }
 .workspace-row-active svg { color: #537cf3; }
 .workspace-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-row .workspace-chevron { margin-left: auto; transform: rotate(-90deg); transition: transform 0.15s ease; }
+.workspace-row[aria-expanded="true"] .workspace-chevron { transform: rotate(0deg); }
+.legacy-toggle { min-height: 32px; color: #929aa5; font-size: 12px; }
 .workspace-session { width: 100%; padding-left: 38px !important; }
 .session-row { padding-right: 5px; }
 .session-open { min-width: 0; height: 100%; flex: 1; display: flex; align-items: center; padding: 0; border: 0; color: inherit; background: transparent; text-align: left; cursor: pointer; }

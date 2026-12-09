@@ -1,11 +1,17 @@
 """Install the glob tool."""
-from secureagent.capabilities.filesystem.glob import GLOB
+from secureagent.capabilities.filesystem.glob import GLOB, validate_glob_pattern
 
 
 def install(scope, ctx):
     search = ctx.fileSearch
     # 注册工具定义和执行函数。
-    scope.register(GLOB, lambda args: search.glob(args["pattern"], args.get("path", ".")))
+    def execute(args):
+        try:
+            validate_glob_pattern(args["pattern"])
+        except ValueError as exc:
+            return {"error": str(exc)}
+        return search.glob(args["pattern"], args.get("path", "."))
+    scope.register(GLOB, execute)
     # 注册工具使用指引，并在插件卸载时撤销。
     scope.register_cleanup(ctx.get("systemPrompt").section(
         "tool:glob",

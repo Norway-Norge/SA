@@ -1,5 +1,6 @@
 """Install the edit_file tool and its approval handler."""
 from secureagent.capabilities.filesystem.edit_file import EDIT, decide_edit, propose_edit
+from secureagent.plugins.security.permission_request import file_write
 
 
 def installer(policy, observations, get_approvals, get_policy, set_decide):
@@ -17,7 +18,7 @@ def installer(policy, observations, get_approvals, get_policy, set_decide):
                 return decide(result["approval_id"], True)
             return result
         # 注册工具定义和执行函数。
-        scope.register(EDIT, execute)
+        scope.register(EDIT, execute, permission_request=file_write, execution_context=fs.operation)
         # 注册工具使用指引，并在插件卸载时撤销。
         scope.register_cleanup(ctx.get("systemPrompt").section(
             "tool:edit_file",

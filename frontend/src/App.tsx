@@ -189,6 +189,8 @@ function App() {
   const [permissionSaving, setPermissionSaving] = useState(false);
   const [healthError, setHealthError] = useState("");
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [expandedWorkspaces, setExpandedWorkspaces] = useState<Set<string>>(() => new Set());
+  const [legacyExpanded, setLegacyExpanded] = useState(false);
   const [selectedWorkspace, setSelectedWorkspace] = useState<string | null>(null);
   const [pickingWorkspace, setPickingWorkspace] = useState(false);
   const [workspacesReady, setWorkspacesReady] = useState(false);
@@ -427,6 +429,7 @@ function App() {
 
   function startSession(workspaceId = selectedWorkspace) {
     const session = makeSession(workspaceId);
+    if (workspaceId) setExpandedWorkspaces((current) => new Set(current).add(workspaceId));
     setSessions((current) => [session, ...current]);
     setActiveId(session.id);
     setDraft("");
@@ -780,11 +783,27 @@ function App() {
         <button className="new-chat" disabled={sessionAction} onClick={() => startSession()}><Plus size={17} />新建对话</button>
         <div className="side-label workspace-heading"><span>工作区</span><button className="icon-button" onClick={() => void addWorkspace()} disabled={pickingWorkspace || busy || sessionAction || loadingSessions} aria-label="添加工作区" title="添加工作区"><FolderPlus size={17} /></button></div>
         <div className="session-list" tabIndex={0} aria-label="最近对话列表">
-          {workspaces.map((workspace) => <div className="workspace-group" key={workspace.id}>
-            <button className={`workspace-row ${active?.workspaceId === workspace.id ? "workspace-row-active" : ""}`} disabled={sessionAction} title={workspace.path} onClick={() => { setSelectedWorkspace(workspace.id); const blank = sessions.find((session) => session.workspaceId === workspace.id && !session.serverId && !session.messages.length); if (blank) { setActiveId(blank.id); setSidebarOpen(false); } else startSession(workspace.id); }}><Folder size={17} /><span>{workspace.name}</span></button>
-            {sessions.filter((session) => session.workspaceId === workspace.id).map(sessionRow)}
-          </div>)}
-          {sessions.some((session) => !session.workspaceId) && <div className="workspace-group"><div className="legacy-label">未分组会话</div>{sessions.filter((session) => !session.workspaceId).map(sessionRow)}</div>}
+          {workspaces.map((workspace) => {
+            const expanded = expandedWorkspaces.has(workspace.id);
+            return <div className="workspace-group" key={workspace.id}>
+              <button className={`workspace-row ${selectedWorkspace === workspace.id ? "workspace-row-active" : ""}`}
+                disabled={sessionAction} title={workspace.path} aria-expanded={expanded}
+                aria-controls={`workspace-sessions-${workspace.id}`}
+                onClick={() => { setSelectedWorkspace(workspace.id); setExpandedWorkspaces((current) => {
+                  const next = new Set(current); if (next.has(workspace.id)) next.delete(workspace.id); else next.add(workspace.id); return next;
+                }); }}>
+                <Folder size={17} /><span>{workspace.name}</span><ChevronDown size={15} className="workspace-chevron" />
+              </button>
+              <div id={`workspace-sessions-${workspace.id}`} hidden={!expanded}>
+                {sessions.filter((session) => session.workspaceId === workspace.id).map(sessionRow)}
+              </div>
+            </div>;
+          })}
+          {sessions.some((session) => !session.workspaceId) && <div className="workspace-group">
+            <button className="workspace-row legacy-toggle" aria-expanded={legacyExpanded} aria-controls="legacy-sessions"
+              onClick={() => setLegacyExpanded((current) => !current)}><span>未分组会话</span><ChevronDown size={15} className="workspace-chevron" /></button>
+            <div id="legacy-sessions" hidden={!legacyExpanded}>{sessions.filter((session) => !session.workspaceId).map(sessionRow)}</div>
+          </div>}
           {!workspaces.length && <div className="workspace-empty">添加工作区后即可选择本地文件夹。</div>}
           <div className="deleted-sessions"><button className="deleted-toggle" onClick={() => void toggleDeleted()} aria-expanded={showDeleted}><Trash2 size={14} />已删除会话 <ChevronDown size={14} /></button>
             {showDeleted && <div className="deleted-list">

@@ -16,8 +16,8 @@ class ToolRegistryService(Service):
         # 将此服务注册到 Cordis 上下文，供插件访问。
         super().__init__(ctx, "tools")
 
-    def register(self, schema, handler):
-        return self._registry.register(schema, handler)
+    def register(self, schema, handler, *, permission_request=None, execution_context=None, on_result_changed=None):
+        return self._registry.register(schema, handler, permission_request=permission_request, execution_context=execution_context, on_result_changed=on_result_changed)
 
     def get(self, name):
         return self._registry.get(name)

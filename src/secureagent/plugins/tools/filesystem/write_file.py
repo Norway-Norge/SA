@@ -1,12 +1,13 @@
 """Install the write_file tool."""
 from secureagent.capabilities.filesystem.write_file import WRITE, write_file
+from secureagent.plugins.security.permission_request import file_write
 
 
 def installer(policy, observations):
     def install(scope, ctx):
         fs = ctx.fs
         # 注册工具定义和执行函数。
-        scope.register(WRITE, lambda args: write_file(policy.workspace, observations, args["path"], args["content"], file_system=fs))
+        scope.register(WRITE, lambda args: write_file(policy.workspace, observations, args["path"], args["content"], file_system=fs), permission_request=file_write, execution_context=fs.operation)
         # 注册工具使用指引，并在插件卸载时撤销。
         scope.register_cleanup(ctx.get("systemPrompt").section(
             "tool:write_file",

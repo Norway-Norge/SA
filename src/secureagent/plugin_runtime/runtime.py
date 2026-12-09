@@ -70,12 +70,13 @@ class PluginRegistration:
 
         return guarded
 
-    def register(self, schema, handler):
+    def register(self, schema, handler, *, permission_request=None, execution_context=None, on_result_changed=None):
         with self._condition:
             if self._closing:
                 raise RuntimeError("插件正在卸载")
             # 注册受生命周期保护的工具，并保存注销函数。
-            dispose = self.registry.register(schema, self.guard(handler))
+            resolver = self.guard(permission_request) if permission_request is not None else None
+            dispose = self.registry.register(schema, self.guard(handler), permission_request=resolver, execution_context=execution_context, on_result_changed=on_result_changed)
             self._tools.append(dispose)
             return dispose
 

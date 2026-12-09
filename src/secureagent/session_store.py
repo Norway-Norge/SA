@@ -106,7 +106,72 @@ class SessionStore:
         return path
 
     def load_turns(self, session_id: str) -> list[dict[str, Any]]:
-        return [record for record in self._load_records(session_id) if record.get("kind") is None]
+        records = self._load_records(session_id)
+        turns = []
+        pending = []
+
+        def recover():
+            if not pending:
+                return
+            messages = []
+            started = set()
+            results = {}
+            for event in pending:
+                data = event.get("data", {})
+                if event.get("event") == "tool/call":
+                    call = data.get("call")
+                    if isinstance(call, dict) and isinstance(call.get("id"), str):
+                        started.add((data.get("step"), call["id"]))
+                elif event.get("event") == "tool/result":
+                    message = data.get("message")
+                    if (isinstance(message, dict) and message.get("role") == "tool"
+                            and isinstance(message.get("tool_call_id"), str)
+                            and isinstance(message.get("content"), str)):
+                        results[(data.get("step"), message["tool_call_id"])] = message
+            for event in pending:
+                if event.get("event") != "assistant/message":
+                    continue
+                message = event.get("data", {}).get("message")
+                if not isinstance(message, dict) or message.get("role") != "assistant":
+                    continue
+                calls = message.get("tool_calls")
+                if not isinstance(calls, list) or not calls:
+                    continue
+                ids = [call.get("id") if isinstance(call, dict) else None for call in calls]
+                if any(not isinstance(identifier, str) or not identifier for identifier in ids) or len(set(ids)) != len(ids):
+                    raise SessionStoreError("中断轮次包含无效工具调用，无法安全恢复")
+                messages.append(message)
+                for identifier in ids:
+                    key = (event.get("data", {}).get("step"), identifier)
+                    result = results.get(key)
+                    if result is None:
+                        status = "UNKNOWN" if key in started else "NOT_STARTED"
+                        text = ("工具调用已进入执行链但结果未记录，可能已产生副作用；先核对实际状态，不要盲目重试。"
+                                if status == "UNKNOWN" else "工具调用未记录为已进入执行链；如仍有需要可重新请求。")
+                        result = {"role": "tool", "tool_call_id": identifier,
+                                  "content": json.dumps({"status": status, "error": text}, ensure_ascii=False)}
+                    messages.append(result)
+            if not messages:
+                return
+            if not turns:
+                from secureagent.plugins.prompts.base import SYSTEM
+                messages.insert(0, {"role": "system", "content": SYSTEM})
+            user_message = pending[0].get("data", {}).get("user_message", "")
+            index = 1 if messages[0].get("role") == "system" else 0
+            messages.insert(index, {"role": "user", "content": user_message})
+            turns.append({"agent_messages": messages})
+
+        for record in records:
+            if record.get("kind") == "turn_event" and record.get("event") == "turn/start":
+                recover()
+                pending = [record]
+            elif record.get("kind") == "turn_event" and pending and record.get("turn") == pending[0].get("turn"):
+                pending.append(record)
+            elif record.get("kind") is None:
+                pending = []
+                turns.append(record)
+        recover()
+        return turns
 
     def email_tool_message(self, session_id: str, operation_id: str) -> dict[str, str]:
         """Find the latest recorded send_email tool result; it is not delivery evidence."""

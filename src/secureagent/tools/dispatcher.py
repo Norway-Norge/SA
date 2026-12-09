@@ -8,15 +8,10 @@ from pathlib import Path
 from secureagent.security.policy import Policy
 from secureagent.security.workspace import WorkspaceError
 from secureagent.security.pre_execute import DecisionKind, ToolInvocation, freeze
-from secureagent.capabilities.filesystem.glob import validate_glob_pattern
-from secureagent.capabilities.filesystem.file_service import LocalFileSystem
 from secureagent.tools.registry import ToolDefinition, ToolRegistry
 from secureagent.runtime.tool_result_event import emit_result
 
 log = logging.getLogger("secureagent.audit")
-FILESYSTEM_BOUND_TOOLS = frozenset({"read_file", "create_file", "write_file", "edit_file",
-                                    "safe_delete", "restore_file"})
-RECYCLE_TOOLS = frozenset({"safe_delete", "restore_file"})
 
 
 class Dispatcher:
@@ -78,6 +73,7 @@ class Dispatcher:
         call_id = call.get("id", "")
         function = call.get("function") or {}
         name = function.get("name", "")
+        definition = expected if check_expected else self.registry.get(name)
         try:
             message = self._execute(call, expected=expected, check_expected=check_expected)
             result = json.loads(message["content"])
@@ -94,12 +90,8 @@ class Dispatcher:
         invocation = ToolInvocation(name=str(name), arguments=freeze(args), tool_call_id=str(call_id),
             session_id=snapshot.session_id, workspace=str(snapshot.workspace_root), permission_mode=snapshot.mode)
         final_result = self.registry.post_execute(invocation, result)
-        if name == "read_file" and final_result != result:
-            # A filtered or replaced read must not count as a complete observation.
-            try:
-                self.observations.invalidate(self.file_system_service.resolve(args["path"]).key)
-            except Exception:
-                self.observations.invalidate_all()
+        if definition is not None and definition.on_result_changed is not None and final_result != result:
+            definition.on_result_changed(args)
         result = final_result
         message = {"role": "tool", "tool_call_id": call_id,
                    "content": json.dumps(result, ensure_ascii=False)}
@@ -135,6 +127,11 @@ class Dispatcher:
                          or parameter_type == "boolean" and isinstance(value, bool))
                 if not valid:
                     raise ValueError("参数不符合工具 Schema")
+                if "enum" in parameter and value not in parameter["enum"]:
+                    raise ValueError("参数不符合工具 Schema")
+                if isinstance(value, str) and (len(value) < parameter.get("minLength", 0)
+                                                or len(value) > parameter.get("maxLength", float("inf"))):
+                    raise ValueError("参数不符合工具 Schema")
                 if isinstance(value, (int, float)) and not isinstance(value, bool):
                     if "minimum" in parameter and value < parameter["minimum"]:
                         raise ValueError("参数不符合工具 Schema")
@@ -142,12 +139,6 @@ class Dispatcher:
                         raise ValueError("参数不符合工具 Schema")
             if "path" in args and (not args["path"] or len(args["path"]) > 1024):
                 raise ValueError("路径参数无效")
-            if name == "search_files" and (not args["query"] or len(args["query"]) > 200):
-                raise ValueError("搜索词无效")
-            if name == "glob":
-                validate_glob_pattern(args["pattern"])
-            if name == "run_tests" and args["runner"] not in {"pytest", "unittest"}:
-                raise ValueError("测试类型无效")
             policy_owner = self.policy
             policy_snapshot = policy_owner.resolve()
             policy_revision = policy_owner.revision
@@ -156,14 +147,9 @@ class Dispatcher:
                 name=name, arguments=freeze(args), tool_call_id=str(call_id),
                 session_id=policy_snapshot.session_id, workspace=str(policy_snapshot.workspace_root),
                 permission_mode=policy_snapshot.mode)
-            requested_mode = args.get("sandbox_permissions") if name in {"create_file", "write_file", "edit_file", "pwsh"} else None
-            justification = args.get("justification", "") if name in {"create_file", "write_file", "edit_file", "pwsh"} else ""
+            requested_mode, justification = (tool.permission_request(freeze(args), policy_snapshot.mode)
+                                             if tool.permission_request else (None, ""))
             ranks = {"read-only": 0, "workspace-write": 1, "danger-full-access": 2}
-            # A direct file write in read-only mode asks for a one-call workspace grant.
-            if (requested_mode is None and not justification.strip() and policy_snapshot.mode == "read-only"
-                    and name in {"create_file", "write_file", "edit_file"}):
-                requested_mode = "workspace-write"
-                justification = "只读模式下修改工作区文件"
             if requested_mode is None:
                 if justification.strip():
                     raise ValueError("权限说明需要同时指定权限模式")
@@ -176,11 +162,6 @@ class Dispatcher:
                     raise ValueError("提升权限需要说明原因")
             reason = (f"请求本次操作从 {policy_snapshot.mode} 升级到 {requested_mode}：{justification.strip()}"
                       if upgraded else None)
-            if name == "pwsh" and policy_snapshot.mode != "danger-full-access":
-                effective_mode = requested_mode if upgraded else policy_snapshot.mode
-                shell_reason = ("PowerShell 将以宿主进程权限执行，请审查本次命令。" if effective_mode == "danger-full-access"
-                                else f"PowerShell 将使用 {effective_mode} Windows ACL 沙箱（部分限制，不限制网络和读取）；请审查本次命令。")
-                reason = f"{reason}；{shell_reason}" if reason else shell_reason
             full_access = policy_snapshot.mode == "danger-full-access"
             decision = self.registry.pre_execute(invocation, required_approval=reason, skip_approval=full_access)
             if decision.kind != DecisionKind.ALLOW:
@@ -201,10 +182,7 @@ class Dispatcher:
                 if not allowed:
                     result = {"error": reason}
                 else:
-                    fs = getattr(self, "file_system_service", None)
-                    with fs.operation() if fs is not None and name in FILESYSTEM_BOUND_TOOLS else nullcontext() as backend:
-                        if name in RECYCLE_TOOLS and fs is not None and not isinstance(backend.provider, LocalFileSystem):
-                            raise WorkspaceError("当前文件系统 provider 不支持本地回收操作")
+                    with tool.execution_context() if tool.execution_context else nullcontext():
                         active_snapshot = policy_owner.resolve()
                         def still_authorized():
                             return (self.registry.get(name) is tool and self.policy is policy_owner

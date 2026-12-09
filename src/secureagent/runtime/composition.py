@@ -36,7 +36,7 @@ from secureagent.capabilities.filesystem.file_search_service import FileSearchSe
 from secureagent.capabilities.filesystem.recycle_service import RecycleService
 from secureagent.capabilities.mcp.mcp_manager_service import McpManagerService
 from secureagent.services.security_service import SecurityService
-from secureagent.plugins.security import tool_authorization, recycle_authorization, email_authorization, output_redaction
+from secureagent.plugins.security import tool_authorization, recycle_authorization, email_authorization, output_redaction, pwsh_approval
 from secureagent.plugins.mcp import client as mcp_client
 from secureagent.plugins.tools.email import send_email, check_email_operation
 from secureagent.capabilities.mcp.email_mcp import EmailMcpClient
@@ -93,6 +93,7 @@ class RuntimeComposition:
         self.plugins = PluginService(self.plugin_runtime)
         self.plugins.register_tool("tool-authorization", tool_authorization.install,
                                    dependencies=("tools", "security"))
+        self.plugins.register_tool("pwsh-approval", pwsh_approval.install, dependencies=("tools",))
         # 宿主可选择不装配输出脱敏插件；默认保留现有行为。
         if os.environ.get("SA_OUTPUT_REDACTION_ENABLED", "true").strip().lower() not in {"0", "false", "no", "off"}:
             self.plugins.register_tool("output-redaction", output_redaction.install, dependencies=("tools",))
@@ -201,7 +202,7 @@ class RuntimeComposition:
             recycle_disposers = []
             try:
                 for plugin_name, module in recycle_plugins:
-                    recycle_disposers.append(self.plugins.register_tool(plugin_name, module.installer(self.safe_delete), dependencies=("systemPrompt", "security")))
+                    recycle_disposers.append(self.plugins.register_tool(plugin_name, module.installer(self.safe_delete), dependencies=("fs", "systemPrompt", "security")))
             except BaseException:
                 for dispose in reversed(recycle_disposers):
                     dispose()

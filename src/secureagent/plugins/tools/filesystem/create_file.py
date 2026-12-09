@@ -1,12 +1,13 @@
 """Install the create_file tool."""
 from secureagent.capabilities.filesystem.create_file import CREATE, create_file
+from secureagent.plugins.security.permission_request import file_write
 
 
 def installer(policy):
     def install(scope, ctx):
         fs = ctx.fs
         # 注册工具定义和执行函数。
-        scope.register(CREATE, lambda args: create_file(policy.workspace, args["path"], args["content"], file_system=fs))
+        scope.register(CREATE, lambda args: create_file(policy.workspace, args["path"], args["content"], file_system=fs), permission_request=file_write, execution_context=fs.operation)
         # 注册工具使用指引，并在插件卸载时撤销。
         scope.register_cleanup(ctx.get("systemPrompt").section(
             "tool:create_file",

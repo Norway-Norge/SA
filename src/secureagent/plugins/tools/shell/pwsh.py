@@ -2,6 +2,7 @@
 
 from secureagent.capabilities.shell.pwsh import PWSH
 from secureagent.plugins.security import pwsh_retry_guard
+from secureagent.plugins.security.permission_request import explicit
 import json
 
 
@@ -14,7 +15,7 @@ def install(scope, ctx):
         return ctx.shell.execute(command, args.get("timeout", 60))
 
     scope.register_rule("pwsh", lambda args: ctx.tools.get("pwsh") is not None)
-    scope.register(PWSH, execute)
+    scope.register(PWSH, execute, permission_request=explicit)
     def prompt(_visible):
         policy = ctx.security.current_policy()
         workspace = json.dumps(str(policy.workspace_root), ensure_ascii=True)
