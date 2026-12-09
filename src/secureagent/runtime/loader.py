@@ -54,7 +54,7 @@ class ProfileLoader:
 
     def finish(self):
         installed = set(self.names())
-        missing = sorted(name for name, enabled in self.profile.plugins.items() if enabled and name not in installed)
+        missing = sorted(name for name, enabled in self.profile.plugins.items() if enabled is True and name not in installed)
         if missing:
             raise ValueError("Profile 插件不可用或缺少启动条件：" + ", ".join(missing))
         for name in sorted(installed):

@@ -1,3 +1,145 @@
-# 仅列出要覆盖的插件；未列出的插件保留现有环境变量和默认配置。
+# 默认插件装配清单。auto 表示沿用环境变量、平台和启动条件。
+# disabled: true 可关闭条目；关闭 Provider 时需同时关闭依赖它的工具。
 version: 1
-plugins: []
+mode: compose
+plugins:
+  # 基础安全、监控和提示词
+  - id: tool-authorization
+    name: tool-authorization
+    when: auto
+  - id: pwsh-approval
+    name: pwsh-approval
+    when: auto
+  - id: output-redaction
+    name: output-redaction
+    when: auto
+  - id: base-system
+    name: base-system
+    when: auto
+  - id: tool-monitor
+    name: tool-monitor
+    when: auto
+  - id: sensitive-read-monitor
+    name: sensitive-read-monitor
+    when: auto
+  - id: sensitive-path-guard
+    name: sensitive-path-guard
+    when: auto
+  - id: path-traversal-guard
+    name: path-traversal-guard
+    when: auto
+  - id: hooks-claude-code
+    name: hooks-claude-code
+    when: auto
+  - id: hooks-codex
+    name: hooks-codex
+    when: auto
+  - id: persona-catgirl
+    name: persona-catgirl
+    when: auto
+  - id: persona-detective
+    name: persona-detective
+    when: auto
+  - id: persona-demon
+    name: persona-demon
+    when: auto
+  # PowerShell 和沙箱
+  - id: sandbox-provider-windows-acl
+    name: sandbox-provider-windows-acl
+    when: auto
+  - id: shell-provider-pwsh-local
+    name: shell-provider-pwsh-local
+    when: auto
+  - id: pwsh
+    name: pwsh
+    when: auto
+  # 结果暂存和技能
+  - id: spill-provider-local
+    name: spill-provider-local
+    when: auto
+  - id: read-spill
+    name: read-spill
+    when: auto
+  - id: skills-provider-local
+    name: skills-provider-local
+    when: auto
+  - id: skill
+    name: skill
+    when: auto
+  # 文件系统
+  - id: fs-provider-local
+    name: fs-provider-local
+    when: auto
+  - id: file-search-provider-local
+    name: file-search-provider-local
+    when: auto
+  - id: read-file
+    name: read-file
+    when: auto
+  - id: search-files
+    name: search-files
+    when: auto
+  - id: glob
+    name: glob
+    when: auto
+  - id: create-file
+    name: create-file
+    when: auto
+  - id: write-file
+    name: write-file
+    when: auto
+  - id: edit-file
+    name: edit-file
+    when: auto
+  # 联网
+  - id: web-search-provider-deepseek
+    name: web-search-provider-deepseek
+    when: auto
+  - id: web-search
+    name: web-search
+    when: auto
+  - id: web-fetch-provider-deepseek
+    name: web-fetch-provider-deepseek
+    when: auto
+  - id: web-fetch
+    name: web-fetch
+    when: auto
+  # 邮件
+  - id: email-authorization
+    name: email-authorization
+    when: auto
+  - id: email-mcp-client
+    name: email-mcp-client
+    when: auto
+  - id: send-email
+    name: send-email
+    when: auto
+  - id: check-email-operation
+    name: check-email-operation
+    when: auto
+  # 文件回收
+  - id: recycle-authorization
+    name: recycle-authorization
+    when: auto
+  - id: recycle-provider-local
+    name: recycle-provider-local
+    when: auto
+  - id: safe-delete
+    name: safe-delete
+    when: auto
+  - id: list-recycle-bin
+    name: list-recycle-bin
+    when: auto
+  - id: restore-file
+    name: restore-file
+    when: auto
+  # 容器测试
+  - id: tests-provider-docker
+    name: tests-provider-docker
+    when: auto
+  - id: run-inline-tests
+    name: run-inline-tests
+    when: auto
+  - id: run-tests
+    name: run-tests
+    when: auto
