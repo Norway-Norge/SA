@@ -94,11 +94,10 @@ def discover_skills(workspace: Workspace, *, user_home: Path | None = None) -> d
                         if not isinstance(description, str) or not description.strip():
                             raise ValueError("描述不能为空")
                         disabled = invocation_flag(data["disable-model-invocation"]) if "disable-model-invocation" in data else False
-                        if "user-invocable" in data:
-                            invocation_flag(data["user-invocable"])
+                        user_invocable = invocation_flag(data["user-invocable"]) if "user-invocable" in data else True
                         skills.append({"name": name, "description": description.strip(), "source": source,
                                        "path": str(Path(display_path) / "SKILL.md"), "conflict": False,
-                                       "model_invocable": not disabled})
+                                       "model_invocable": not disabled, "user_invocable": user_invocable})
                     except (OSError, UnicodeError, TypeError, RecursionError, yaml.YAMLError):
                         issues.append({"path": str(Path(display_path) / "SKILL.md"), "error": "无法读取或 Skill 格式无效"})
                     except ValueError as exc:

@@ -46,3 +46,9 @@ class SkillService(Service):
     def load(self, name):
         provider = self._selected()
         return provider.load(name) if provider else {"error": "Skill provider 不可用或不唯一"}
+
+    def load_user(self, name):
+        """Load a user-invocable skill without treating it as a model tool call."""
+        provider = self._selected()
+        loader = getattr(provider, "load_user", None) if provider else None
+        return loader(name) if callable(loader) else {"error": "Skill provider 不支持用户显式调用"}

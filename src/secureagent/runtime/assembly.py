@@ -8,8 +8,6 @@ from secureagent.capabilities.filesystem.edit_file import decide_edit
 from secureagent.capabilities.filesystem.filesystem_service import FileSystemService
 from secureagent.capabilities.filesystem.safe_delete import SafeDeleteOperations
 from secureagent.capabilities.mcp.email_mcp import EmailMcpClient
-from secureagent.capabilities.web.web_search import enabled as web_search_enabled
-from secureagent.capabilities.web.web_fetch import enabled as web_fetch_enabled
 from secureagent.plugins.tools.filesystem import (read_file, search_files, glob, create_file, write_file,
     edit_file, safe_delete, list_recycle_bin, restore_file)
 from secureagent.plugins.tools.spill import read_spill
@@ -39,7 +37,7 @@ def assemble_runtime(self, policy, sandbox_image, registry, cache_dir):
                                dependencies=("tools", "security"))
     self.plugins.register_tool("pwsh-approval", pwsh_approval.install, dependencies=("tools",))
     # 宿主可选择不装配输出脱敏插件；默认保留现有行为。
-    if self.plugins.enabled("output-redaction", os.environ.get("SA_OUTPUT_REDACTION_ENABLED", "true").strip().lower() not in {"0", "false", "no", "off"}):
+    if self.plugins.enabled("output-redaction", True):
         self.plugins.register_tool("output-redaction", output_redaction.install, dependencies=("tools",))
     # 显式安装默认提示词和工具监控插件。
     install_default_plugins(self.plugins)
@@ -66,7 +64,7 @@ def assemble_runtime(self, policy, sandbox_image, registry, cache_dir):
         self.recycle.file_system = self.file_system_service
         self.filesystem_plugins = FileSystemComposition(self.plugins, self.file_system_service)
         self.filesystem_plugins.register_factory("fs-provider-local", local_filesystem.installer(policy.workspace))
-        self.filesystem_plugins.reload_from_environment()
+        self.filesystem_plugins.reload("fs-provider-local")
         self.plugins.register_tool("file-search-provider-local", local_file_search.installer(policy.workspace, self.spills), dependencies=("fileSearch",))
         # 分别安装文件工具，依赖声明控制其需要的服务。
         file_plugins = [
@@ -91,23 +89,24 @@ def assemble_runtime(self, policy, sandbox_image, registry, cache_dir):
                 dispose()
         self.unload_file_tools = unload_file_tools
         # 联网功能按开关分别装配 Provider 和工具。
-        if self.plugins.enabled("web-search", web_search_enabled()):
+        if self.plugins.enabled("web-search", False):
             self.plugins.register_tool("web-search-provider-deepseek", deepseek_search.install, dependencies=("web",))
             self.plugins.register_tool("web-search", web_search.install, dependencies=("web", "systemPrompt"))
-        if self.plugins.enabled("web-fetch", web_fetch_enabled()):
+        if self.plugins.enabled("web-fetch", False):
             self.plugins.register_tool("web-fetch-provider-deepseek", deepseek_fetch.install, dependencies=("web",))
             self.plugins.register_tool("web-fetch", web_fetch.install, dependencies=("web", "systemPrompt"))
         # 显式启用时才安装社区邮件 MCP 客户端；凭据不由模型提供。
-        if self.plugins.enabled("send-email", os.environ.get("SA_EMAIL_ENABLED", "").strip().lower() in {"1", "true", "yes"}):
+        if self.plugins.enabled("send-email", False):
             node = shutil.which("node")
-            server = os.environ.get("SA_EMAIL_MCP_SERVER") or str(
+            email_config = self.plugins.profile.config("email-mcp-client")
+            server = email_config.get("server") or str(
                 Path(__file__).resolve().parents[3] / ".secureagent" / "mcp" / "email-send" / "index.js")
-            host = os.environ.get("SA_EMAIL_SMTP_HOST", "").strip()
+            host = email_config.get("host", "").strip()
             user = os.environ.get("SA_EMAIL_SMTP_USER", "").strip()
             password = os.environ.get("SA_EMAIL_SMTP_PASSWORD", "")
             sender = os.environ.get("SA_EMAIL_FROM", "").strip()
             try:
-                port = int(os.environ.get("SA_EMAIL_SMTP_PORT", "465"))
+                port = email_config.get("port", 465)
             except ValueError as exc:
                 raise ValueError("邮件 SMTP 端口无效") from exc
             if not node or not Path(server).is_file() or not host or not user or not password or not sender or not 1 <= port <= 65535:

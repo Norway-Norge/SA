@@ -12,22 +12,36 @@ plugins:
     when: auto
   - id: output-redaction
     name: output-redaction
-    when: auto
+    disabled: true
   - id: base-system
     name: base-system
     when: auto
+    config:
+      persona: catgirl
   - id: tool-monitor
     name: tool-monitor
+    when: auto
+  - id: compaction-provider-basic
+    name: compaction-provider-basic
+    when: auto
+    config:
+      threshold_ratio: 0.8
+      headroom_tokens: 0
+  - id: context-recovery
+    name: context-recovery
+    when: auto
+  - id: context-pressure
+    name: context-pressure
     when: auto
   - id: sensitive-read-monitor
     name: sensitive-read-monitor
     when: auto
   - id: sensitive-path-guard
     name: sensitive-path-guard
-    when: auto
+    disabled: true
   - id: path-traversal-guard
     name: path-traversal-guard
-    when: auto
+    disabled: true
   - id: hooks-claude-code
     name: hooks-claude-code
     when: auto
@@ -97,13 +111,11 @@ plugins:
     when: auto
   - id: web-search
     name: web-search
-    when: auto
   - id: web-fetch-provider-deepseek
     name: web-fetch-provider-deepseek
     when: auto
   - id: web-fetch
     name: web-fetch
-    when: auto
   # 邮件
   - id: email-authorization
     name: email-authorization
@@ -111,9 +123,12 @@ plugins:
   - id: email-mcp-client
     name: email-mcp-client
     when: auto
+    config:
+      host: smtp.qq.com
+      port: 465
+      server: ""
   - id: send-email
     name: send-email
-    when: auto
   - id: check-email-operation
     name: check-email-operation
     when: auto
@@ -137,6 +152,8 @@ plugins:
   - id: tests-provider-docker
     name: tests-provider-docker
     when: auto
+    config:
+      image: secureagent-p0-tests:local
   - id: run-inline-tests
     name: run-inline-tests
     when: auto

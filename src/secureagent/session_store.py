@@ -105,7 +105,7 @@ class SessionStore:
             raise SessionStoreError("会话日志不能是链接")
         return path
 
-    def load_turns(self, session_id: str) -> list[dict[str, Any]]:
+    def load_turns(self, session_id: str, *, exclude_turn: int | None = None) -> list[dict[str, Any]]:
         records = self._load_records(session_id)
         turns = []
         pending = []
@@ -129,6 +129,11 @@ class SessionStore:
                             and isinstance(message.get("content"), str)):
                         results[(data.get("step"), message["tool_call_id"])] = message
             for event in pending:
+                if event.get("event") in {"skill/catalog", "skill/invocation"}:
+                    message = event.get("data", {}).get("message")
+                    if isinstance(message, dict) and message.get("role") == "user" and isinstance(message.get("content"), str):
+                        messages.append(message)
+                    continue
                 if event.get("event") != "assistant/message":
                     continue
                 message = event.get("data", {}).get("message")
@@ -162,6 +167,8 @@ class SessionStore:
             turns.append({"agent_messages": messages})
 
         for record in records:
+            if record.get("kind") == "turn_event" and record.get("turn") == exclude_turn:
+                continue
             if record.get("kind") == "turn_event" and record.get("event") == "turn/start":
                 recover()
                 pending = [record]
@@ -258,9 +265,9 @@ class SessionStore:
         """Return the model-facing projection of a persisted session."""
         return self.load_context_projection(session_id).messages
 
-    def load_context_projection(self, session_id: str) -> ContextProjection:
+    def load_context_projection(self, session_id: str, *, exclude_turn: int | None = None) -> ContextProjection:
         with self._lock:
-            raw = self.load_raw_projection(session_id)
+            raw = self.load_raw_projection(session_id, exclude_turn=exclude_turn)
             checkpoints = [record for record in self._load_records(session_id) if record.get("kind") == "context_checkpoint"]
             checkpoint = checkpoints[-1] if checkpoints else None
             path = self._context_path(session_id)
@@ -291,8 +298,8 @@ class SessionStore:
             except OSError as exc:
                 raise SessionStoreError("无法读取上下文摘要") from exc
 
-    def load_raw_projection(self, session_id: str) -> ContextProjection:
-        return project_context(self.load_turns(session_id))
+    def load_raw_projection(self, session_id: str, *, exclude_turn: int | None = None) -> ContextProjection:
+        return project_context(self.load_turns(session_id, exclude_turn=exclude_turn))
 
     def _context_path(self, session_id: str) -> Path | None:
         normalized = self.normalize_id(session_id)
@@ -309,12 +316,13 @@ class SessionStore:
         return hashlib.sha256(data.encode("utf-8")).hexdigest()
 
     def append_context_checkpoint(self, session_id: str, raw: ContextProjection, through: int, summary: str,
-                                  expected: list[dict[str, Any]]) -> None:
+                                  expected: list[dict[str, Any]], *, exclude_turn: int | None = None) -> None:
         path = self._path(session_id)
         if path is None or type(through) is not int or not 1 < through <= len(raw.messages):
             raise SessionStoreError("上下文摘要范围无效")
         with self._lock:
-            if self.load_raw_projection(session_id).messages != raw.messages or self.load_context_projection(session_id).messages != expected:
+            if (self.load_raw_projection(session_id, exclude_turn=exclude_turn).messages != raw.messages
+                    or self.load_context_projection(session_id, exclude_turn=exclude_turn).messages != expected):
                 raise SessionStoreError("生成摘要期间会话发生变化")
             record = {"version": 1, "kind": "context_checkpoint", "session_id": self.normalize_id(session_id), "through": through,
                       "digest": self._messages_digest(raw.messages[:through]), "summary": summary}

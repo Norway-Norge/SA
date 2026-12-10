@@ -1,6 +1,5 @@
 """Trusted host configuration for the single filesystem provider plugin."""
 
-import os
 from threading import RLock
 
 
@@ -36,5 +35,3 @@ class FileSystemComposition:
             self._plugins.register_tool(plugin_id, installer, dependencies=("fs",))
             self._current = plugin_id
 
-    def reload_from_environment(self):
-        self.reload(os.environ.get("SA_FS_PLUGIN", "fs-provider-local"))

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { insertSkill, matchingCommands, matchingSkills, slashQueryAt } from "./skillSuggestions";
 import {
   Activity, ArrowUp, ChevronDown,
   Clock3, FileSearch, FileText, Folder, FolderPlus, Info, LockKeyhole, Menu,
@@ -33,7 +34,7 @@ type ChatMessage = {
 type Session = { id: string; title: string; serverId: string | null; messages: ChatMessage[]; workspaceId?: string | null; titleCustom?: boolean };
 type RemoteSession = { session_id: string; title: string; updated_at: string; messages: ChatMessage[]; workspace_id?: string | null; deleted?: boolean };
 type Workspace = { id: string; name: string; path: string };
-type SkillCatalog = { skills: { name: string; description: string; source: string; path: string; conflict: boolean }[]; issues: { path: string; error: string }[]; truncated: boolean };
+type SkillCatalog = { skills: { name: string; description: string; source: string; path: string; conflict: boolean; user_invocable: boolean }[]; issues: { path: string; error: string }[]; truncated: boolean };
 type Personas = { personas: string[]; selected: string | null };
 
 function personaLabel(name: string) {
@@ -204,6 +205,9 @@ function App() {
   const [skillCatalog, setSkillCatalog] = useState<SkillCatalog | null>(null);
   const [skillError, setSkillError] = useState("");
   const [skillRevision, setSkillRevision] = useState(0);
+  const [draftCaret, setDraftCaret] = useState(0);
+  const [skillMenuDismissed, setSkillMenuDismissed] = useState(false);
+  const [skillMenuIndex, setSkillMenuIndex] = useState(0);
   const [personas, setPersonas] = useState<Personas | null>(null);
   const [personaError, setPersonaError] = useState("");
   const [personaSaving, setPersonaSaving] = useState(false);
@@ -211,6 +215,7 @@ function App() {
   const [notice, setNotice] = useState("");
   const [liveReasoning, setLiveReasoning] = useState<{ sessionId: string; steps: LiveStep[]; answer: string; answerInterrupted: boolean } | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const skillMenuRef = useRef<HTMLDivElement>(null);
   const feedRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
 
@@ -302,6 +307,18 @@ function App() {
     ? `上次模型调用占上下文窗口 ${usagePercent!.toFixed(1)}%；输入 ${usage.prompt_tokens.toLocaleString()} tokens，输出 ${usage.completion_tokens.toLocaleString()} tokens，窗口 ${windowSize.toLocaleString()} tokens。下一次请求可能变化。`
     : `上次模型调用 ${used.toLocaleString()} tokens；当前模型窗口未配置或与记录不一致。`;
   const activeWorkspace = workspaces.find((workspace) => workspace.id === active?.workspaceId);
+  const slashQuery = slashQueryAt(draft, draftCaret);
+  const skillMenuOpen = slashQuery !== null && !skillMenuDismissed && !busy && !!activeWorkspace;
+  const skillOptions = skillMenuOpen && health?.tools?.includes("skill")
+    ? matchingSkills(skillCatalog?.skills || [], slashQuery)
+    : [];
+  const commandOptions = skillMenuOpen ? matchingCommands(draft, slashQuery) : [];
+  const visibleSkillOptions = skillOptions.filter((skill) => !commandOptions.includes(skill.name));
+  const menuOptions = [...commandOptions.map((name) => ({ kind: "command" as const, name })),
+    ...visibleSkillOptions.map((skill) => ({ kind: "skill" as const, name: skill.name }))];
+  useEffect(() => {
+    skillMenuRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+  }, [skillMenuIndex, slashQuery, skillCatalog]);
   const personaWorkspace = active?.workspaceId ?? null;
   useEffect(() => {
     let mounted = true;
@@ -373,7 +390,7 @@ function App() {
   }
 
   useEffect(() => {
-    if (!inspectorOpen || !activeWorkspace) { setSkillCatalog(null); setSkillError(""); return; }
+    if ((!inspectorOpen && !skillMenuOpen) || !activeWorkspace) { setSkillCatalog(null); setSkillError(""); return; }
     const controller = new AbortController();
     setSkillCatalog(null);
     setSkillError("");
@@ -385,7 +402,7 @@ function App() {
       .then((data) => setSkillCatalog(data))
       .catch((error: Error) => { if (error.name !== "AbortError") setSkillError(error.message); });
     return () => controller.abort();
-  }, [inspectorOpen, activeWorkspace?.id, skillRevision]);
+  }, [inspectorOpen, skillMenuOpen, activeWorkspace?.id, skillRevision]);
 
   useEffect(() => {
     if (sessions.length && !sessions.some((session) => session.id === activeId)) setActiveId(sessions[0].id);
@@ -738,7 +755,33 @@ function App() {
     }
   }
 
+  function selectSkill(name: string, isCommand = false) {
+    if (slashQuery === null) return;
+    const next = isCommand ? { text: `/${name}`, caret: name.length + 1 } : insertSkill(draft, draftCaret, slashQuery, name);
+    setDraft(next.text);
+    setDraftCaret(next.caret);
+    setSkillMenuDismissed(true);
+    requestAnimationFrame(() => { textareaRef.current?.focus(); textareaRef.current?.setSelectionRange(next.caret, next.caret); });
+  }
+
   function handleKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.nativeEvent.isComposing) return;
+    if (skillMenuOpen) {
+      if (event.key === "Escape") { event.preventDefault(); setSkillMenuDismissed(true); return; }
+      if (event.key === "Enter" && draft.trim() === "/compact" && menuOptions[Math.min(skillMenuIndex, menuOptions.length - 1)]?.kind === "command") {
+        event.preventDefault(); setSkillMenuDismissed(true); void sendMessage(); return;
+      }
+      if (menuOptions.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+        event.preventDefault();
+        setSkillMenuIndex((index) => (index + (event.key === "ArrowDown" ? 1 : -1) + menuOptions.length) % menuOptions.length);
+        return;
+      }
+      if (menuOptions.length && (event.key === "Enter" || event.key === "Tab")) {
+        event.preventDefault();
+        const option = menuOptions[Math.min(skillMenuIndex, menuOptions.length - 1)];
+        selectSkill(option.name, option.kind === "command"); return;
+      }
+    }
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       void sendMessage();
@@ -941,8 +984,16 @@ function App() {
             {notice && <div className="error-banner"><Info size={16} /><span>{notice}</span><button onClick={() => setNotice("")} aria-label="关闭"><X size={15} /></button></div>}
 
             <div className="composer-wrap">
+              {skillMenuOpen && <div ref={skillMenuRef} className="skill-menu" role="listbox" aria-label="可调用的本地 Skill">
+                {commandOptions.length > 0 && <><div className="skill-menu-heading">指令</div>{commandOptions.map((name, index) =>
+                  <button type="button" role="option" aria-selected={index === Math.min(skillMenuIndex, menuOptions.length - 1)} className={`skill-menu-option ${index === Math.min(skillMenuIndex, menuOptions.length - 1) ? "selected" : ""}`} key={`command-${name}`} onMouseEnter={() => setSkillMenuIndex(index)} onMouseDown={(event) => event.preventDefault()} onClick={() => selectSkill(name, true)}><strong>压缩 <span>{name}</span></strong><span>压缩以上对话内容</span></button>)}</>}
+                <div className="skill-menu-heading">技能 <small>选择后在发送时加载正文</small></div>
+                {!health?.tools?.includes("skill") ? <div className="skill-menu-empty">Skill 工具未启用。</div> : skillError ? <div className="skill-menu-empty">{skillError}</div> : !skillCatalog ? <div className="skill-menu-empty">正在扫描本地技能…</div> : !visibleSkillOptions.length ? <div className="skill-menu-empty">没有匹配的可调用技能。</div> : visibleSkillOptions.map((skill, index) =>
+                  <button type="button" role="option" aria-selected={index + commandOptions.length === Math.min(skillMenuIndex, menuOptions.length - 1)} className={`skill-menu-option ${index + commandOptions.length === Math.min(skillMenuIndex, menuOptions.length - 1) ? "selected" : ""}`} key={skill.path} onMouseEnter={() => setSkillMenuIndex(index + commandOptions.length)} onMouseDown={(event) => event.preventDefault()} onClick={() => selectSkill(skill.name)}><strong>{skill.name}</strong><span>{skill.description}</span></button>)}
+                {(skillCatalog?.truncated || !!skillCatalog?.issues.length) && <div className="skill-menu-empty">扫描结果可能不完整，请检查技能目录。</div>}
+              </div>}
               <div className="composer">
-                <textarea ref={textareaRef} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={handleKeyDown} placeholder="给 SecureAgent 发送消息…" rows={2} disabled={busy} />
+                <textarea ref={textareaRef} value={draft} onChange={(event) => { setDraft(event.target.value); setDraftCaret(event.target.selectionStart); setSkillMenuDismissed(false); setSkillMenuIndex(0); }} onSelect={(event) => setDraftCaret(event.currentTarget.selectionStart)} onKeyDown={handleKeyDown} placeholder="给 SecureAgent 发送消息…" rows={2} disabled={busy} />
                 <div className="composer-tools"><div className="composer-context"><LockKeyhole size={14} /><span>授权工作区</span><span className="context-divider" /><span>{health?.model || "模型未配置"}</span></div><div className="composer-actions"><div className="context-usage" role="status" tabIndex={0} aria-label={usageLabel} title={usageLabel}>
                   <svg className="context-usage-ring" viewBox="0 0 20 20" aria-hidden="true"><circle className="context-usage-track" cx="10" cy="10" r="7" /><circle className="context-usage-fill" cx="10" cy="10" r="7" pathLength="100" strokeDasharray={`${usageBusy || usagePercent === null ? 0 : Math.min(100, usagePercent)} 100`} /></svg>
                   <span>{usageBusy ? "计算中" : usagePercent === null ? "--" : `${usagePercent.toFixed(1)}%`}</span>

@@ -70,13 +70,14 @@ class PluginRegistration:
 
         return guarded
 
-    def register(self, schema, handler, *, permission_request=None, execution_context=None, on_result_changed=None):
+    def register(self, schema, handler, *, permission_request=None, execution_context=None, on_result_changed=None, render_result=None):
         with self._condition:
             if self._closing:
                 raise RuntimeError("插件正在卸载")
             # 注册受生命周期保护的工具，并保存注销函数。
             resolver = self.guard(permission_request) if permission_request is not None else None
-            dispose = self.registry.register(schema, self.guard(handler), permission_request=resolver, execution_context=execution_context, on_result_changed=on_result_changed)
+            renderer = self.guard(render_result) if render_result is not None else None
+            dispose = self.registry.register(schema, self.guard(handler), permission_request=resolver, execution_context=execution_context, on_result_changed=on_result_changed, render_result=renderer)
             self._tools.append(dispose)
             return dispose
 
@@ -136,7 +137,7 @@ class PluginRegistration:
                 undo = ctx.on(event, self.guard(observe), prepend=prepend, global_=global_)
                 self._event_disposers.append(undo)
                 return undo
-        if event not in {"tools/pre-execute", "tools/execute", "tools/post-execute"}:
+        if event not in {"tools/pre-execute", "tools/execute", "tools/post-execute", "agent/pre-request", "agent/request-error"}:
             return ctx.on(event, handler, prepend=prepend, global_=global_)
 
         async def listener(*values):

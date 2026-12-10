@@ -12,8 +12,10 @@ SKILL = spec("skill", "按名称读取已发现的本地 Skill 正文；不会�
              {"name": {"type": "string", "description": "已发现且名称唯一的 Skill 名称。"}}, ["name"])
 
 
-def load_skill(workspace: Workspace, name: str, *, user_home: Path | None = None) -> dict:
+def load_skill(workspace: Workspace, name: str, *, user_home: Path | None = None, invocation: str = "model") -> dict:
     """Load a currently discoverable, unambiguous skill under its own root."""
+    if invocation not in {"model", "user"}:
+        raise ValueError("Skill 调用来源无效")
     catalog = discover_skills(workspace, user_home=user_home)
     matches = [item for item in catalog["skills"] if item["name"] == name]
     if not matches:
@@ -21,8 +23,10 @@ def load_skill(workspace: Workspace, name: str, *, user_home: Path | None = None
     if len(matches) != 1:
         return {"error": "Skill 名称冲突，请先消除重复项。"}
     item = matches[0]
-    if not item["model_invocable"]:
+    if invocation == "model" and not item["model_invocable"]:
         return {"error": "该 Skill 未开放模型调用。"}
+    if invocation == "user" and not item["user_invocable"]:
+        return {"error": "该 Skill 未开放用户调用。"}
     try:
         if item["source"] == "用户目录 .agents/skills" and user_home is not None:
             owner = Workspace(user_home)
@@ -40,7 +44,8 @@ def load_skill(workspace: Workspace, name: str, *, user_home: Path | None = None
             raise ValueError("Skill 元数据已变化")
         metadata = yaml.load("".join(parts[1:end]), Loader=UniqueSafeLoader)
         if (not isinstance(metadata, dict) or metadata.get("name") != name
-                or ("disable-model-invocation" in metadata and invocation_flag(metadata["disable-model-invocation"]))):
+                or (invocation == "model" and "disable-model-invocation" in metadata and invocation_flag(metadata["disable-model-invocation"]))
+                or (invocation == "user" and "user-invocable" in metadata and not invocation_flag(metadata["user-invocable"]))):
             raise ValueError("Skill 元数据已变化或禁止调用")
         content = "".join(parts[end + 1:]).strip()
     except (OSError, UnicodeError, ValueError, TypeError, RecursionError, yaml.YAMLError):

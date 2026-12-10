@@ -100,9 +100,9 @@ def install(scope, ctx):
 
 可信插件可通过 `ctx.on("tools/post-execute", hook)` 注册后置监听器。`hook(call, result, next_hook)` 接收只读的调用及结果快照，返回 `PostExecuteDecision`：`PostDecisionKind.ACCEPT` 接受原结果、`REPLACE` 使用提供的字典替换结果、`BLOCK` 阻止返回结果；通过 `await next_hook()` 可继续 Waterfall。多个监听器可调整顺序，插件卸载时注销。处理异常时返回 `UNKNOWN`，不会自动重试已可能执行的操作；没有输出过滤插件时不自动脱敏。
 
-默认 `output-redaction` 插件在后置监听器完成后执行最终脱敏，覆盖工具结果中的常见凭据字段、赋值文本、Bearer 字符串和完整或可见起始的私钥块；脱敏结果带 `output_redacted: true`。可在宿主环境将 `SA_OUTPUT_REDACTION_ENABLED` 设为 `false` 并重启，或通过插件服务卸载；卸载后结果按其他后置监听器的决定返回，不再自动脱敏，原文可能进入模型上下文、会话日志和 Spill。文件读取结果被修改后不再算作完整读取；审批内容需要脱敏时拒绝展示该审批，避免用户批准与所见不一致的内容。该插件基于有限的模式匹配，可能漏掉编码、拆分或不符合模式的敏感信息，也可能误替换普通内容；它不能代替文件授权或隔离。保护范围是经过 Dispatcher 的工具结果，不覆盖工具调用参数、工具执行期间的中间文件、工具自己提前保存的 Spill、外部服务及历史日志。
+默认 `output-redaction` 插件在后置监听器完成后执行最终脱敏，覆盖工具结果中的常见凭据字段、赋值文本、Bearer 字符串和完整或可见起始的私钥块；脱敏结果带 `output_redacted: true`。可在 `config/profiles/default.yml` 中为 `output-redaction` 设置 `disabled: true` 并重启，或通过插件服务卸载；卸载后结果按其他后置监听器的决定返回，不再自动脱敏，原文可能进入模型上下文、会话日志和 Spill。文件读取结果被修改后不再算作完整读取；审批内容需要脱敏时拒绝展示该审批，避免用户批准与所见不一致的内容。该插件基于有限的模式匹配，可能漏掉编码、拆分或不符合模式的敏感信息，也可能误替换普通内容；它不能代替文件授权或隔离。保护范围是经过 Dispatcher 的工具结果，不覆盖工具调用参数、工具执行期间的中间文件、工具自己提前保存的 Spill、外部服务及历史日志。
 
-`read_file`、`search_files` 和 `glob` 默认可以读取工作区外的本机路径，范围受宿主进程的系统权限限制。设置 `SA_PATH_TRAVERSAL_GUARD=true` 并重启可启用工具调用路径检查；该插件不覆盖直接文件操作、其他插件或 MCP 工具。敏感路径拦截插件默认关闭，敏感读取监控与工具结果脱敏插件独立启用。
+`read_file`、`search_files` 和 `glob` 默认可以读取工作区外的本机路径，范围受宿主进程的系统权限限制。在 `config/profiles/default.yml` 中启用 `path-traversal-guard` 并重启可启用工具调用路径检查；该插件不覆盖直接文件操作、其他插件或 MCP 工具。敏感路径拦截插件默认关闭，敏感读取监控与工具结果脱敏插件独立启用。
 
 权限模式存放在用户目录 `~/.secureagent/permissions.json`，Web 顶栏可选择全局模式；也可手动编辑：
 
@@ -140,7 +140,7 @@ SA 提供通用的 stdio MCP 客户端插件：可信宿主代码通过 `mcp_cli
 ./scripts/install_email_mcp.ps1
 ```
 
-将 `.env.example` 中的 `SA_EMAIL_ENABLED` 设为 `true`，配置 `SA_EMAIL_SMTP_HOST`、`SA_EMAIL_SMTP_PORT`（隐式 TLS，默认 465）、`SA_EMAIL_SMTP_USER`、`SA_EMAIL_SMTP_PASSWORD` 和 `SA_EMAIL_FROM`，然后重启后端。默认使用安装脚本的路径；可通过可信配置 `SA_EMAIL_MCP_SERVER` 指定本地 Server 入口，Server 必须支持 `tlsServername` 参数，否则 SA 拒绝派发。SMTP 主机和 TLS 校验由宿主控制，不接受模型指定。MCP Server 以本地子进程运行并接收 SMTP 凭据，只应使用可信的 Server 和依赖。邮件正文和收件人可能进入本地会话日志；不要把密钥放在邮件参数中。
+在 `config/profiles/default.yml` 中启用 `send-email`，并在 `email-mcp-client` 的配置中设置 SMTP 主机和端口；在环境中设置 `SA_EMAIL_SMTP_USER`、`SA_EMAIL_SMTP_PASSWORD` 和 `SA_EMAIL_FROM`，然后重启后端。默认使用安装脚本的路径；可通过同一插件的 `server` 配置指定本地 Server 入口，Server 必须支持 `tlsServername` 参数，否则 SA 拒绝派发。SMTP 主机和 TLS 校验由宿主控制，不接受模型指定。MCP Server 以本地子进程运行并接收 SMTP 凭据，只应使用可信的 Server 和依赖。邮件正文和收件人可能进入本地会话日志；不要把密钥放在邮件参数中。
 
 每次邮件操作有持久的 `operation_id`；SA 在工作区 `.secureagent/operations/` 中保存会话、执行参数哈希和操作状态，同一会话中重复的完全相同参数不会自动重发。可通过 `check_email_operation` 查看本地记录和当前 Web 会话中可找到的邮件工具消息。社区 SMTP Server 不提供按操作 ID 查询投递状态：工具消息只能证明 SA 记录过审批请求，不能证明邮件已发送或投递。发送中断、记录写入失败或结果未知时必须核对服务商发件箱；目前没有自动判定可重试或手动解除重复限制的功能。参数哈希按精确内容计算，不识别略微改写或跨会话的语义重复；删除操作数据库会丢失防重复记录。
 

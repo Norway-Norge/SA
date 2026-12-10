@@ -24,6 +24,7 @@ from secureagent.capabilities.mcp.mcp_manager_service import McpManagerService
 from secureagent.services.security_service import SecurityService
 from secureagent.runtime.profile import load_profile
 from secureagent.runtime.loader import ProfileLoader
+from secureagent.services.context_services import TokenMeterService, CompactionService
 from secureagent.capabilities.shell.shell_service import ShellService
 from secureagent.capabilities.shell.sandbox_service import SandboxService
 
@@ -73,6 +74,8 @@ class RuntimeComposition:
         self.recycle = RecycleService(self.plugin_runtime.context)
         self.mcp_manager = McpManagerService(self.plugin_runtime.context)
         self.security = SecurityService(self.plugin_runtime.context, lambda: self.policy)
+        self.token_meter = TokenMeterService(self.plugin_runtime.context)
+        self.compaction = CompactionService(self.plugin_runtime.context)
         self.email_approvals = None
         self.decide_email = None
         self.plugins = ProfileLoader(PluginService(self.plugin_runtime), profile)

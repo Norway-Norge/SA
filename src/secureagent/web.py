@@ -135,6 +135,14 @@ class PermissionModeRequest(BaseModel):
     mode: str = Field(min_length=1, max_length=32)
 
 
+def _configured_test_image() -> str | None:
+    from secureagent.runtime.profile import load_profile
+    profile = load_profile()
+    if not profile.enabled("tests-provider-docker", True):
+        return None
+    return profile.config("tests-provider-docker").get("image") or None
+
+
 def get_agent() -> Agent:
     global agent, workspace_path
     if agent is not None:
@@ -154,7 +162,7 @@ def get_agent() -> Agent:
     except (OSError, WorkspaceError) as exc:
         raise HTTPException(status_code=503, detail="SA_WORKSPACE 不是可用的工作区目录。") from exc
 
-    image = os.environ.get("SA_SANDBOX_IMAGE") or None
+    image = _configured_test_image()
     if image and not sandbox_available(image):
         image = None
     try:
@@ -198,7 +206,7 @@ def selected_agent(identity: str | None) -> Agent:
         api_key, model_name = os.environ.get("SA_API_KEY"), os.environ.get("SA_MODEL")
         if not api_key or not model_name:
             raise HTTPException(status_code=503, detail="请先在 .env 中配置 SA_API_KEY 和 SA_MODEL。")
-        image = os.environ.get("SA_SANDBOX_IMAGE") or None
+        image = _configured_test_image()
         if image and not sandbox_available(image):
             image = None
         try:
@@ -325,10 +333,14 @@ def health() -> dict[str, Any]:
     from secureagent.capabilities.web.web_fetch import enabled as web_fetch_enabled
     if web_fetch_enabled():
         tools.append("web_fetch")
-    image = os.environ.get("SA_SANDBOX_IMAGE") or None
+    image = _configured_test_image()
     docker_diagnostic = sandbox_diagnostic(image)
     if docker_diagnostic["available"]:
         tools.extend(["run_tests", "run_inline_tests"])
+    # Once the default runtime exists, report its registered tools rather than
+    # guessing from configuration or executable discovery.
+    if agent is not None and hasattr(agent, "dispatcher"):
+        tools = sorted(agent.dispatcher.tool_snapshot())
     raw_context_window = os.environ.get("SA_CONTEXT_WINDOW", "")
     context_window = int(raw_context_window) if raw_context_window.isascii() and raw_context_window.isdecimal() and len(raw_context_window) <= 9 and int(raw_context_window) > 0 else None
     return {
@@ -749,8 +761,40 @@ def _run_chat_inner(request: ChatRequest, reasoning: list[str] | None = None, co
     def journal(kind: str, data: dict[str, Any]) -> None:
         store.append_turn_event(session_id, turn, kind, data)
 
+    if request.message.strip() == "/compact":
+        # A host command is recorded for the UI but never becomes model input.
+        try:
+            if not isinstance(current_agent, Agent):
+                raise ContextCompactionError("当前会话不支持手动压缩。")
+            handler = ContextHandler(store, session_id, history, current_agent.model.summarize, turn=turn)
+            before = len(handler.history)
+            compaction = getattr(current_agent.dispatcher, "compaction", None)
+            if compaction is None:
+                raise ContextCompactionError("当前会话没有压缩服务。")
+            if not compaction.compact_now(handler):
+                raise ContextCompactionError("当前会话没有可压缩的历史。")
+            after = len(handler.history)
+            answer = f"上下文压缩完成：模型上下文从 {before} 条消息调整为 {after} 条消息。原始会话记录已保留。"
+            journal("context/compacted", {"trigger": "manual", "before_messages": before, "after_messages": after})
+            store.append_turn(session_id, [], request.message, answer, [])
+            journal("turn/end", {"reason": "completed"})
+        except ContextCompactionError as exc:
+            journal("turn/end", {"reason": "failed"})
+            raise HTTPException(status_code=413, detail=str(exc)) from exc
+        except (APITimeoutError, APIConnectionError) as exc:
+            journal("turn/end", {"reason": "failed"})
+            raise HTTPException(status_code=502, detail="摘要服务不可用，请检查模型连接后重试。") from exc
+        except Exception as exc:
+            try:
+                journal("turn/end", {"reason": "failed"})
+            except SessionStoreError:
+                pass
+            raise HTTPException(status_code=500, detail="压缩或记录结果失败；压缩可能已生效，请检查当前会话后再重试。") from exc
+        return {"session_id": session_id, "answer": answer, "tools": [], "process": [],
+                "reasoning": [], "workspace_id": identity, "context_usage": None}
+
     try:
-        handler = ContextHandler(store, session_id, history, current_agent.model.summarize) if isinstance(current_agent, Agent) else None
+        handler = ContextHandler(store, session_id, history, current_agent.model.summarize, turn=turn) if isinstance(current_agent, Agent) else None
         with read_session(session_id), model_context(handler), journal_events(journal), \
                 email_evidence(lambda operation_id: store.email_tool_message(session_id, operation_id)):
             state = current_agent.run(request.message, history)

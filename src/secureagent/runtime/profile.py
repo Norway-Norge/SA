@@ -26,7 +26,7 @@ _UniqueLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _u
 
 
 PLUGIN_IDS = frozenset({
-    "tool-authorization", "pwsh-approval", "output-redaction", "base-system", "tool-monitor",
+    "tool-authorization", "pwsh-approval", "output-redaction", "base-system", "tool-monitor", "context-pressure", "context-recovery", "compaction-provider-basic",
     "sensitive-read-monitor", "sensitive-path-guard", "path-traversal-guard", "hooks-claude-code",
     "hooks-codex", "persona-catgirl", "persona-detective", "persona-demon",
     "sandbox-provider-windows-acl", "shell-provider-pwsh-local", "pwsh", "spill-provider-local",
@@ -43,6 +43,10 @@ PLUGIN_IDS = frozenset({
 class Profile:
     plugins: object
     compose: bool = False
+    configs: object = None
+
+    def config(self, plugin_id):
+        return dict((self.configs or {}).get(plugin_id, {}))
 
     def enabled(self, plugin_id, default=True):
         if plugin_id not in self.plugins:
@@ -74,6 +78,7 @@ def load_profile(path=None):
     if mode not in ("overlay", "compose"):
         raise ValueError("Profile mode 必须是 overlay 或 compose")
     plugins = data.get("plugins", [])
+    configs = {}
     if isinstance(plugins, list):
         entries = {}
         for entry in plugins:
@@ -83,12 +88,13 @@ def load_profile(path=None):
             disabled, config = entry.get("disabled", False), entry.get("config", {})
             when = entry.get("when", "always")
             if (not isinstance(plugin_id, str) or not plugin_id or name != plugin_id
-                    or type(disabled) is not bool or not isinstance(config, dict) or config
+                    or type(disabled) is not bool or not isinstance(config, dict)
                     or when not in ("always", "auto")):
-                raise ValueError("Profile 插件需要相同的 id 和 name；当前不支持插件 config")
+                raise ValueError("Profile 插件条目配置无效")
             if plugin_id in entries:
                 raise ValueError("Profile 插件 ID 重复：" + plugin_id)
             entries[plugin_id] = False if disabled else (None if when == "auto" else True)
+            configs[plugin_id] = config
         plugins = entries
     elif not isinstance(plugins, dict) or any(not isinstance(key, str) or type(value) is not bool for key, value in plugins.items()):
         raise ValueError("Profile plugins 必须是插件条目列表或布尔映射")
@@ -97,4 +103,16 @@ def load_profile(path=None):
         raise ValueError("Profile 包含未知插件：" + ", ".join(sorted(unknown)))
     if plugins.get("tool-authorization") is False or (mode == "compose" and "tool-authorization" not in plugins):
         raise ValueError("不能关闭强制工具授权插件")
-    return Profile(MappingProxyType(dict(plugins)), compose=mode == "compose")
+    allowed = {"base-system": {"persona": str}, "context-pressure": {"threshold_ratio": float, "headroom_tokens": int}, "compaction-provider-basic": {"threshold_ratio": float, "headroom_tokens": int}, "email-mcp-client": {"server": str, "host": str, "port": int},
+               "tests-provider-docker": {"image": str}}
+    for plugin_id, config in configs.items():
+        schema = allowed.get(plugin_id, {})
+        if set(config) - set(schema) or any(type(value) is not schema[key] for key, value in config.items()):
+            raise ValueError(f"插件 {plugin_id} 的 config 无效")
+        if plugin_id == "base-system" and config.get("persona", "catgirl") not in {"none", "catgirl", "detective", "demon"}:
+            raise ValueError("人格配置无效")
+        if plugin_id in {"context-pressure", "compaction-provider-basic"} and (not 0 < config.get("threshold_ratio", 0.8) < 1 or config.get("headroom_tokens", 0) < 0):
+            raise ValueError("上下文压缩阈值配置无效")
+        if plugin_id == "email-mcp-client" and "port" in config and not 1 <= config["port"] <= 65535:
+            raise ValueError("邮件 SMTP 端口无效")
+    return Profile(MappingProxyType(dict(plugins)), compose=mode == "compose", configs=MappingProxyType(configs))

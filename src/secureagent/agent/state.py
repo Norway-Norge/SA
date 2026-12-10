@@ -10,3 +10,4 @@ class AgentState(TypedDict):
     stop_reason: str
     tool_snapshot: Any
     observers: Any
+    user_input: str

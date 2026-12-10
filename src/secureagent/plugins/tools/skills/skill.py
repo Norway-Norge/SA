@@ -1,12 +1,13 @@
 """Plugin for loading discovered local skills."""
 
 from secureagent.capabilities.skills.skill import SKILL
+from secureagent.capabilities.skills.render import render_skill_content
 
 
 def install(scope, ctx):
     skills = ctx.skills
     # 注册工具定义和执行函数。
-    scope.register(SKILL, lambda args: skills.load(args["name"]))
+    scope.register(SKILL, lambda args: skills.load(args["name"]), render_result=render_skill_content)
     # 注册工具使用指引，并在插件卸载时撤销。
     scope.register_cleanup(ctx.get("systemPrompt").section(
         "tool:skill",

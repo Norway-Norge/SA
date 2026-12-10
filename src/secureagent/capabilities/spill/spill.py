@@ -111,15 +111,18 @@ class SpillStore:
         try:
             parsed = json.loads(text)
         except (TypeError, ValueError):
-            return result
+            # Rendered tool text is already finalized by the dispatcher.
+            parsed = None
         # Approval and state-bearing results must remain intact for the UI and
         # the model; error semantics and container test output also stay intact.
-        if (not isinstance(parsed, dict) or "status" in parsed or "approval_id" in parsed
-                or "error" in parsed or "exit_code" in parsed):
+        if (parsed is not None and (not isinstance(parsed, dict) or "status" in parsed or "approval_id" in parsed
+                or "error" in parsed or "exit_code" in parsed)):
             return result
         try:
             identifier = self.save(text)
         except (OSError, ValueError, UnicodeError):
+            if parsed is None:
+                return result
             parsed["spill_warning"] = "完整结果无法保存到会话存储，原始结果仍直接返回。"
             return {**result, "content": json.dumps(parsed, ensure_ascii=False)}
         head, tail = text[:4096], text[-1024:]

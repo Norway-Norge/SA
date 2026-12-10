@@ -93,8 +93,18 @@ class Dispatcher:
         if definition is not None and definition.on_result_changed is not None and final_result != result:
             definition.on_result_changed(args)
         result = final_result
+        content = json.dumps(result, ensure_ascii=False)
+        if definition is not None and definition.render_result is not None:
+            try:
+                rendered = definition.render_result(result)
+                if rendered is not None:
+                    if not isinstance(rendered, str):
+                        raise ValueError("工具结果渲染器返回无效内容")
+                    content = rendered
+            except Exception:
+                content = json.dumps({"status": "UNKNOWN", "error": "工具结果渲染失败，请先核对执行状态。"}, ensure_ascii=False)
         message = {"role": "tool", "tool_call_id": call_id,
-                   "content": json.dumps(result, ensure_ascii=False)}
+                   "content": content}
         if not defer_result_event:
             self.emit_tool_result(call, message)
         return message
