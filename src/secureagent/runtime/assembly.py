@@ -12,6 +12,9 @@ from secureagent.plugins.tools.filesystem import (read_file, search_files, glob,
     edit_file, safe_delete, list_recycle_bin, restore_file)
 from secureagent.plugins.tools.spill import read_spill
 from secureagent.plugins.tools.skills import skill
+from secureagent.plugins.tools.memory import memory_add, memory_search, memory_forget
+from secureagent.plugins.providers.memory import local as local_memory
+from secureagent.plugins.observers import memory_extraction, memory_recall
 from secureagent.plugins.tools.web import web_search, web_fetch
 from secureagent.plugins.tools.testing import run_tests, run_inline_tests
 from secureagent.plugins.tools.email import send_email, check_email_operation
@@ -57,6 +60,18 @@ def assemble_runtime(self, policy, sandbox_image, registry, cache_dir):
         self.plugins.register_tool("read-spill", read_spill.install, dependencies=("spillStore", "systemPrompt"))
         self.plugins.register_tool("skills-provider-local", local_skills.installer(policy.workspace), dependencies=("skills",))
         self.plugins.register_tool("skill", skill.install, dependencies=("skills", "systemPrompt"))
+        # 用户记忆跨工作区保存在当前操作系统用户目录，工具和存储分别装配。
+        if self.plugins.enabled("memory-provider-local", False):
+            self.plugins.register_tool("memory-provider-local", local_memory.installer(
+                Path.home() / ".secureagent" / "memory" / "user.sqlite3", policy.workspace.root), dependencies=("memory",))
+        for name, module in (("memory-add", memory_add), ("memory-search", memory_search),
+                             ("memory-forget", memory_forget)):
+            if self.plugins.enabled(name, False):
+                self.plugins.register_tool(name, module.install, dependencies=("memory", "systemPrompt"))
+        if self.plugins.enabled("memory-extraction", False):
+            self.plugins.register_tool("memory-extraction", memory_extraction.install, dependencies=("memory", "tools"))
+        if self.plugins.enabled("memory-recall", False):
+            self.plugins.register_tool("memory-recall", memory_recall.install, dependencies=("memory", "tools"))
         # 创建文件系统服务并通过可信插件配置安装当前 Provider。
         self.file_system_service = FileSystemService(self.plugin_runtime.context, policy.workspace,
                                                      on_change=self._invalidate_filesystem_state,

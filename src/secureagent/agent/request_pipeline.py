@@ -1,5 +1,6 @@
 """Generic pre-request and request-error extension points for model calls."""
 
+from copy import deepcopy
 from secureagent.security.pre_execute import run_coroutine_sync
 
 
@@ -13,6 +14,21 @@ def _decision(ctx, event, *args):
     result = run_coroutine_sync(dispatch)
     if type(result) is not bool:
         raise ValueError("模型请求事件必须返回布尔值")
+    return result
+
+
+def prepare_model_messages(ctx, messages, user_input, dispatcher):
+    """Apply ephemeral context contributions after the request has been prepared."""
+    original = deepcopy(messages)
+    if ctx is None:
+        return original
+    async def dispatch():
+        async def fallback(*_args):
+            return original
+        return await ctx.waterfall("agent/prepare-messages", original, user_input, dispatcher, fallback=fallback)
+    result = run_coroutine_sync(dispatch)
+    if not isinstance(result, list) or any(not isinstance(item, dict) for item in result):
+        raise ValueError("模型消息事件返回无效内容")
     return result
 
 

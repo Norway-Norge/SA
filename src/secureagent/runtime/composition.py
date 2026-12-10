@@ -16,6 +16,7 @@ from secureagent.services.persona_service import PersonaService
 from secureagent.services.system_prompt_service import SystemPromptService
 from secureagent.capabilities.web.web_service import WebService
 from secureagent.capabilities.skills.skill_service import SkillService
+from secureagent.capabilities.memory.memory_service import MemoryService
 from secureagent.capabilities.spill.spill_service import SpillService
 from secureagent.capabilities.testing.test_runner_service import TestRunnerService
 from secureagent.capabilities.filesystem.file_search_service import FileSearchService
@@ -66,6 +67,7 @@ class RuntimeComposition:
         self.system_prompt = SystemPromptService(self.plugin_runtime.context)
         self.web = WebService(self.plugin_runtime.context)
         self.skills = SkillService(self.plugin_runtime.context)
+        self.memory = MemoryService(self.plugin_runtime.context)
         self.spills = SpillService(self.plugin_runtime.context)
         self.test_runner = TestRunnerService(self.plugin_runtime.context)
         self.shell = ShellService(self.plugin_runtime.context)

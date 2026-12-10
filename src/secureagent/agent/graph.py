@@ -2,11 +2,12 @@
 
 import copy
 import json
+import logging
 from typing import Any
 
 from langgraph.graph import END, START, StateGraph
 from secureagent.agent.context import current_context_handler
-from secureagent.agent.request_pipeline import run_model_request
+from secureagent.agent.request_pipeline import run_model_request, prepare_model_messages
 from secureagent.agent.reasoning import journal_event, test_source_sink, tool_sink
 from secureagent.agent.state import AgentState
 from secureagent.capabilities.skills.catalog_message import catalog_source, next_catalog_message
@@ -14,6 +15,8 @@ from secureagent.capabilities.skills.invocation import user_invocations
 from secureagent.tools.dispatcher import Dispatcher
 
 from secureagent.plugins.prompts.base import SYSTEM
+
+log = logging.getLogger("secureagent.agent")
 
 
 class Agent:
@@ -88,8 +91,11 @@ class Agent:
             names = [schema["function"]["name"] for schema in schemas]
             journal_event("model/request", {"step": step, "attempt": attempt, "tools": names})
             # Source metadata stays in session history and is not part of the model API schema.
+            runtime = getattr(self.dispatcher, "plugin_runtime", None)
+            prepared = prepare_model_messages(runtime.context if runtime is not None else None,
+                                              request_messages, state.get("user_input", ""), self.dispatcher)
             wire_messages = [{key: value for key, value in message.items() if key != "_sa_source"}
-                             for message in request_messages]
+                             for message in prepared]
             return self.model.invoke(wire_messages, schemas)
 
         runtime = getattr(self.dispatcher, "plugin_runtime", None)
@@ -205,4 +211,10 @@ class Agent:
         while True:
             state = self.graph.invoke(state)
             if state["messages"][-1].get("role") == "assistant":
+                runtime = getattr(self.dispatcher, "plugin_runtime", None)
+                if runtime is not None and not state.get("stop_reason"):
+                    try:
+                        runtime.context.emit("agent/turn-completed", text, self.model, self.dispatcher)
+                    except Exception:
+                        log.warning("轮次完成事件通知失败")
                 return state

@@ -1,6 +1,10 @@
 """Install declared built-in plugins and unwind this composition on failure."""
 
 REQUIRES = {
+    "memory-add": ("memory-provider-local",), "memory-search": ("memory-provider-local",),
+    "memory-forget": ("memory-provider-local",),
+    "memory-extraction": ("memory-provider-local", "memory-add"),
+    "memory-recall": ("memory-provider-local", "memory-search"),
     "read-file": ("fs-provider-local",), "create-file": ("fs-provider-local",),
     "write-file": ("fs-provider-local",), "edit-file": ("fs-provider-local",),
     "search-files": ("file-search-provider-local",), "glob": ("file-search-provider-local",),

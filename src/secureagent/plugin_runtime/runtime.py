@@ -137,7 +137,7 @@ class PluginRegistration:
                 undo = ctx.on(event, self.guard(observe), prepend=prepend, global_=global_)
                 self._event_disposers.append(undo)
                 return undo
-        if event not in {"tools/pre-execute", "tools/execute", "tools/post-execute", "agent/pre-request", "agent/request-error"}:
+        if event not in {"tools/pre-execute", "tools/execute", "tools/post-execute", "agent/pre-request", "agent/request-error", "agent/prepare-messages"}:
             return ctx.on(event, handler, prepend=prepend, global_=global_)
 
         async def listener(*values):

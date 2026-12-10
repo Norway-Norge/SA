@@ -80,6 +80,19 @@ plugins:
   - id: skill
     name: skill
     when: auto
+  # 跨会话用户记忆
+  - id: memory-provider-local
+    name: memory-provider-local
+  - id: memory-add
+    name: memory-add
+  - id: memory-search
+    name: memory-search
+  - id: memory-forget
+    name: memory-forget
+  - id: memory-extraction
+    name: memory-extraction
+  - id: memory-recall
+    name: memory-recall
   # 文件系统
   - id: fs-provider-local
     name: fs-provider-local
