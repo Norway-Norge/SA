@@ -12,7 +12,7 @@ from secureagent.plugins.tools.filesystem import (read_file, search_files, glob,
     edit_file, safe_delete, list_recycle_bin, restore_file)
 from secureagent.plugins.tools.spill import read_spill
 from secureagent.plugins.tools.skills import skill
-from secureagent.plugins.tools.memory import memory_add, memory_search, memory_forget
+from secureagent.plugins.tools.memory import memory_add, memory_search, memory_forget, memory_replace, memory_supersede, memory_get
 from secureagent.plugins.providers.memory import local as local_memory
 from secureagent.plugins.observers import memory_extraction, memory_recall
 from secureagent.plugins.tools.web import web_search, web_fetch
@@ -61,11 +61,16 @@ def assemble_runtime(self, policy, sandbox_image, registry, cache_dir):
         self.plugins.register_tool("skills-provider-local", local_skills.installer(policy.workspace), dependencies=("skills",))
         self.plugins.register_tool("skill", skill.install, dependencies=("skills", "systemPrompt"))
         # 用户记忆跨工作区保存在当前操作系统用户目录，工具和存储分别装配。
+        memory_consumers = ("memory-add", "memory-search", "memory-forget", "memory-replace", "memory-supersede", "memory-get", "memory-extraction", "memory-recall")
+        if not self.plugins.enabled("memory-provider-local", False) and any(
+                self.plugins.enabled(name, False) for name in memory_consumers):
+            raise ValueError("记忆插件缺少 memory-provider-local 依赖")
         if self.plugins.enabled("memory-provider-local", False):
             self.plugins.register_tool("memory-provider-local", local_memory.installer(
-                Path.home() / ".secureagent" / "memory" / "user.sqlite3", policy.workspace.root), dependencies=("memory",))
+                Path.home() / ".secureagent" / "memory" / "user.sqlite3", policy.workspace.root))
         for name, module in (("memory-add", memory_add), ("memory-search", memory_search),
-                             ("memory-forget", memory_forget)):
+                             ("memory-forget", memory_forget), ("memory-replace", memory_replace),
+                             ("memory-supersede", memory_supersede), ("memory-get", memory_get)):
             if self.plugins.enabled(name, False):
                 self.plugins.register_tool(name, module.install, dependencies=("memory", "systemPrompt"))
         if self.plugins.enabled("memory-extraction", False):

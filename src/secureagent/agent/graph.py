@@ -6,7 +6,7 @@ import logging
 from typing import Any
 
 from langgraph.graph import END, START, StateGraph
-from secureagent.agent.context import current_context_handler
+from secureagent.agent.context import current_context_handler, user_turn
 from secureagent.agent.request_pipeline import run_model_request, prepare_model_messages
 from secureagent.agent.reasoning import journal_event, test_source_sink, tool_sink
 from secureagent.agent.state import AgentState
@@ -91,15 +91,15 @@ class Agent:
             names = [schema["function"]["name"] for schema in schemas]
             journal_event("model/request", {"step": step, "attempt": attempt, "tools": names})
             # Source metadata stays in session history and is not part of the model API schema.
-            runtime = getattr(self.dispatcher, "plugin_runtime", None)
-            prepared = prepare_model_messages(runtime.context if runtime is not None else None,
-                                              request_messages, state.get("user_input", ""), self.dispatcher)
             wire_messages = [{key: value for key, value in message.items() if key != "_sa_source"}
-                             for message in prepared]
+                             for message in request_messages]
             return self.model.invoke(wire_messages, schemas)
 
         runtime = getattr(self.dispatcher, "plugin_runtime", None)
-        answer = run_model_request(runtime.context if runtime is not None else None, handler, step, prepare, refresh, send)
+        context = runtime.context if runtime is not None else None
+        def project(request_messages):
+            return prepare_model_messages(context, request_messages, state.get("user_input", ""), self.dispatcher)
+        answer = run_model_request(context, handler, step, prepare, refresh, send, project=project)
         if answer.get("role") != "assistant":
             raise ValueError("模型返回了无效消息")
         journal_event("assistant/message", {"step": step, "message": answer})
@@ -200,6 +200,10 @@ class Agent:
         return {"messages": state["messages"] + responses + reminders, "calls": count}
 
     def run(self, text: str, history: list[dict] | None = None) -> AgentState:
+        with user_turn(text):
+            return self._run_turn(text, history)
+
+    def _run_turn(self, text: str, history: list[dict] | None = None) -> AgentState:
         messages = list(history) if history else [{"role": "system", "content": SYSTEM}]
         if (messages and messages[0].get("role") == "system"
                 and str(messages[0].get("content", "")).startswith("你是安全任务助手。")):

@@ -4,6 +4,7 @@ from copy import deepcopy
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Callable, Iterable
 from secureagent.capabilities.skills.catalog_message import catalog_source
 
@@ -41,6 +42,24 @@ def project_context(records: Iterable[dict[str, Any]]) -> ContextProjection:
 
 
 _context_handler: ContextVar[Any] = ContextVar("sa_context_handler", default=None)
+_turn_start: ContextVar[tuple[str, str] | None] = ContextVar("sa_turn_start", default=None)
+
+
+def turn_time_now():
+    return datetime.now().astimezone().isoformat(timespec='seconds')
+
+
+@contextmanager
+def user_turn(text: str):
+    token = _turn_start.set((text, turn_time_now()))
+    try:
+        yield
+    finally:
+        _turn_start.reset(token)
+
+
+def current_user_turn():
+    return _turn_start.get()
 
 
 @contextmanager

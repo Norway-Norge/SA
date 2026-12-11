@@ -31,7 +31,7 @@ PLUGIN_IDS = frozenset({
     "hooks-codex", "persona-catgirl", "persona-detective", "persona-demon",
     "sandbox-provider-windows-acl", "shell-provider-pwsh-local", "pwsh", "spill-provider-local",
     "read-spill", "skills-provider-local", "skill", "fs-provider-local", "file-search-provider-local",
-    "memory-provider-local", "memory-add", "memory-search", "memory-forget", "memory-extraction", "memory-recall",
+    "memory-provider-local", "memory-add", "memory-search", "memory-forget", "memory-replace", "memory-supersede", "memory-get", "memory-extraction", "memory-recall",
     "read-file", "search-files", "glob", "create-file", "write-file", "edit-file",
     "web-search-provider-deepseek", "web-search", "web-fetch-provider-deepseek", "web-fetch",
     "email-authorization", "email-mcp-client", "send-email", "check-email-operation",

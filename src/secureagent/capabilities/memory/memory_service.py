@@ -37,3 +37,24 @@ class MemoryService(Service):
 
     def forget(self, identifier):
         return self._call("forget", identifier)
+
+    def replace(self, identifier, expected_content, content):
+        with self._lock:
+            provider = self._provider
+        if provider is None or not callable(getattr(provider, "replace", None)):
+            return {"error": "当前记忆 provider 不支持修改"}
+        return provider.replace(identifier, expected_content, content)
+
+    def get(self, identifier):
+        with self._lock:
+            provider = self._provider
+        if provider is None or not callable(getattr(provider, 'get', None)):
+            return {'error': '当前记忆 provider 不支持详情查询'}
+        return provider.get(identifier)
+
+    def supersede(self, identifier, expected_content, content):
+        with self._lock:
+            provider = self._provider
+        if provider is None or not callable(getattr(provider, 'supersede', None)):
+            return {'error': '当前记忆 provider 不支持标记替代'}
+        return provider.supersede(identifier, expected_content, content)

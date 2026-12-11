@@ -32,12 +32,13 @@ def prepare_model_messages(ctx, messages, user_input, dispatcher):
     return result
 
 
-def run_model_request(ctx, handler, step, prepare, refresh, send):
+def run_model_request(ctx, handler, step, prepare, refresh, send, project=lambda messages: messages):
     """Execute a model call; a registered error listener may request one retry."""
     for attempt in (1, 2):
         messages, tools = prepare(attempt)
+        messages = project(messages)
         if attempt == 1 and _decision(ctx, "agent/pre-request", handler, messages, tools, step):
-            messages = refresh()
+            messages = project(refresh())
         try:
             return send(messages, tools, attempt)
         except Exception as exc:

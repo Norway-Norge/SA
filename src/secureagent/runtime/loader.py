@@ -3,6 +3,8 @@
 REQUIRES = {
     "memory-add": ("memory-provider-local",), "memory-search": ("memory-provider-local",),
     "memory-forget": ("memory-provider-local",),
+    "memory-replace": ("memory-provider-local",),
+    "memory-supersede": ("memory-provider-local",), "memory-get": ("memory-provider-local",),
     "memory-extraction": ("memory-provider-local", "memory-add"),
     "memory-recall": ("memory-provider-local", "memory-search"),
     "read-file": ("fs-provider-local",), "create-file": ("fs-provider-local",),
@@ -33,7 +35,10 @@ class ProfileLoader:
         if not self.enabled(name):
             return lambda: None
         register = getattr(self._plugins, "register_" + category)
-        dispose = register(name, install, dependencies=dependencies)
+        kwargs = {"dependencies": dependencies}
+        if category == "tool" and name.startswith("memory-"):
+            kwargs["plugin_dependencies"] = REQUIRES.get(name, ())
+        dispose = register(name, install, **kwargs)
         self._disposers.append(dispose)
         return dispose
 

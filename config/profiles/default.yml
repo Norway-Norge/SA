@@ -89,6 +89,12 @@ plugins:
     name: memory-search
   - id: memory-forget
     name: memory-forget
+  - id: memory-replace
+    name: memory-replace
+  - id: memory-supersede
+    name: memory-supersede
+  - id: memory-get
+    name: memory-get
   - id: memory-extraction
     name: memory-extraction
   - id: memory-recall
