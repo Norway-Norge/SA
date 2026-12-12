@@ -4,8 +4,7 @@ from contextlib import contextmanager
 from threading import RLock
 
 from secureagent.security.workspace import Workspace, WorkspaceError
-from secureagent.capabilities.filesystem.file_backend import MAX_CREATE_BYTES
-from secureagent.capabilities.filesystem.file_service import FileSystem, FileTarget
+from secureagent.capabilities.filesystem.file_service import MAX_CREATE_BYTES, FileSystem, FileTarget
 
 
 class RestrictedFileSystem:

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from secureagent.agent.context import current_context_handler, current_user_turn
 from secureagent.capabilities.memory.similarity import similar_candidates
+from secureagent.capabilities.memory.memory_service import memory_lookup
 from secureagent.capabilities.memory.temporal import (current_prepared_temporal, derive_temporal,
                                                       prepared_temporal, temporal_source)
 from secureagent.capabilities.memory.review_queue import ReviewQueue
@@ -98,8 +99,9 @@ def install(scope, ctx):
     def apply_entry(entry, model, dispatcher):
         complete = getattr(model, "complete_text", None)
         if callable(complete) and dispatcher.registry.get("memory_search"):
-            found = call_tool(dispatcher, "memory_search", {"query": entry['content'][:500],
-                              "scope": entry['scope'], "limit": 10})
+            with memory_lookup("dedup"):
+                found = call_tool(dispatcher, "memory_search", {"query": entry['content'][:500],
+                                  "scope": entry['scope'], "limit": 10})
             if found.get('error') or found.get('status') == 'UNKNOWN':
                 return {"error": "记忆候选检索失败"}
             candidates = similar_candidates(entry['content'], found.get('memories', [])) if not found.get('fallback') else []

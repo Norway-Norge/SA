@@ -1,8 +1,20 @@
 """Provider facade for bounded workspace file enumeration and search."""
 
+from pathlib import Path, PureWindowsPath
 from threading import RLock
 
 from cordis_py import Service
+
+
+def validate_glob_pattern(pattern: str) -> list[str]:
+    if (not isinstance(pattern, str) or not pattern or len(pattern) > 1024 or "\x00" in pattern
+            or Path(pattern).is_absolute() or PureWindowsPath(pattern).is_absolute()
+            or PureWindowsPath(pattern).drive or PureWindowsPath(pattern).root or any(char in pattern for char in "{}")):
+        raise ValueError("glob 模式无效：仅支持相对路径，不支持花括号")
+    parts = pattern.replace("\\", "/").split("/")
+    if any(part == "" for part in parts):
+        raise ValueError("glob 模式不能包含空路径段")
+    return [part for part in parts if part != "."]
 
 
 class FileSearchService(Service):

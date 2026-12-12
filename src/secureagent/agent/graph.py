@@ -218,6 +218,10 @@ class Agent:
                 runtime = getattr(self.dispatcher, "plugin_runtime", None)
                 if runtime is not None and not state.get("stop_reason"):
                     try:
+                        runtime.context.emit("agent/answer", state["messages"][-1].get("content"), self.dispatcher)
+                    except Exception:
+                        log.warning("回复观察事件通知失败")
+                    try:
                         runtime.context.emit("agent/turn-completed", text, self.model, self.dispatcher)
                     except Exception:
                         log.warning("轮次完成事件通知失败")

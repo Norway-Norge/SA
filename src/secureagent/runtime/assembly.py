@@ -4,9 +4,7 @@ from pathlib import Path
 import os
 import shutil
 
-from secureagent.capabilities.filesystem.edit_file import decide_edit
 from secureagent.capabilities.filesystem.filesystem_service import FileSystemService
-from secureagent.capabilities.filesystem.safe_delete import SafeDeleteOperations
 from secureagent.capabilities.mcp.email_mcp import EmailMcpClient
 from secureagent.plugins.tools.filesystem import (read_file, search_files, glob, create_file, write_file,
     edit_file, safe_delete, list_recycle_bin, restore_file)
@@ -14,7 +12,7 @@ from secureagent.plugins.tools.spill import read_spill
 from secureagent.plugins.tools.skills import skill
 from secureagent.plugins.tools.memory import memory_add, memory_search, memory_forget, memory_replace, memory_supersede, memory_get
 from secureagent.plugins.providers.memory import local as local_memory
-from secureagent.plugins.observers import memory_extraction, memory_recall
+from secureagent.plugins.observers import memory_extraction, memory_lifecycle, memory_recall
 from secureagent.plugins.tools.web import web_search, web_fetch
 from secureagent.plugins.tools.testing import run_tests, run_inline_tests
 from secureagent.plugins.tools.email import send_email, check_email_operation
@@ -46,8 +44,7 @@ def assemble_runtime(self, policy, sandbox_image, registry, cache_dir):
     install_default_plugins(self.plugins)
     self.unload_safe_delete = None
     self.unload_file_tools = None
-    self._decide_edit = lambda approval_id, approve: decide_edit(
-        self.policy, self.observations, self.edit_approvals, approval_id, approve)
+    self._decide_edit = lambda approval_id, approve: {"code": "INVALID_APPROVAL", "error": "编辑工具未安装"}
     # 自定义注册表由调用方管理；默认路径装配内置 Provider 和工具。
     if registry is None:
         # PowerShell 受限模式使用独立的 Windows ACL provider。
@@ -61,13 +58,18 @@ def assemble_runtime(self, policy, sandbox_image, registry, cache_dir):
         self.plugins.register_tool("skills-provider-local", local_skills.installer(policy.workspace), dependencies=("skills",))
         self.plugins.register_tool("skill", skill.install, dependencies=("skills", "systemPrompt"))
         # 用户记忆跨工作区保存在当前操作系统用户目录，工具和存储分别装配。
-        memory_consumers = ("memory-add", "memory-search", "memory-forget", "memory-replace", "memory-supersede", "memory-get", "memory-extraction", "memory-recall")
+        memory_consumers = ("memory-add", "memory-search", "memory-forget", "memory-replace", "memory-supersede", "memory-get", "memory-extraction", "memory-recall", "memory-lifecycle")
         if not self.plugins.enabled("memory-provider-local", False) and any(
                 self.plugins.enabled(name, False) for name in memory_consumers):
             raise ValueError("记忆插件缺少 memory-provider-local 依赖")
         if self.plugins.enabled("memory-provider-local", False):
+            memory_config = self.plugins.profile.config("memory-provider-local")
             self.plugins.register_tool("memory-provider-local", local_memory.installer(
-                Path.home() / ".secureagent" / "memory" / "user.sqlite3", policy.workspace.root))
+                Path.home() / ".secureagent" / "memory", policy.workspace.root,
+                storage=memory_config.get("storage", "json")))
+            if self.plugins.enabled("memory-lifecycle", False):
+                self.plugins.register_tool("memory-lifecycle", memory_lifecycle.installer(memory_config),
+                                           dependencies=("memory",))
         for name, module in (("memory-add", memory_add), ("memory-search", memory_search),
                              ("memory-forget", memory_forget), ("memory-replace", memory_replace),
                              ("memory-supersede", memory_supersede), ("memory-get", memory_get)):
@@ -85,14 +87,14 @@ def assemble_runtime(self, policy, sandbox_image, registry, cache_dir):
         self.filesystem_plugins = FileSystemComposition(self.plugins, self.file_system_service)
         self.filesystem_plugins.register_factory("fs-provider-local", local_filesystem.installer(policy.workspace))
         self.filesystem_plugins.reload("fs-provider-local")
-        self.plugins.register_tool("file-search-provider-local", local_file_search.installer(policy.workspace, self.spills), dependencies=("fileSearch",))
+        self.plugins.register_tool("file-search-provider-local", local_file_search.installer(policy.workspace), dependencies=("fileSearch",))
         # 分别安装文件工具，依赖声明控制其需要的服务。
         file_plugins = [
-            ("read-file", read_file.installer(policy, self.observations), ("fs", "systemPrompt")),
-            ("search-files", search_files.install, ("fileSearch", "systemPrompt")),
-            ("glob", glob.install, ("fileSearch", "systemPrompt")),
-            ("create-file", create_file.installer(policy), ("fs", "systemPrompt")),
-            ("write-file", write_file.installer(policy, self.observations), ("fs", "systemPrompt")),
+            ("read-file", read_file.installer(self.observations), ("fs", "systemPrompt")),
+            ("search-files", search_files.install, ("fileSearch", "spillStore", "systemPrompt")),
+            ("glob", glob.install, ("fileSearch", "spillStore", "systemPrompt")),
+            ("create-file", create_file.install, ("fs", "systemPrompt")),
+            ("write-file", write_file.installer(self.observations), ("fs", "systemPrompt")),
             ("edit-file", edit_file.installer(policy, self.observations, lambda: self.edit_approvals,
                 lambda: self.policy, lambda decide: setattr(self, "_decide_edit", decide)), ("fs", "systemPrompt", "security")),
         ]
@@ -155,7 +157,7 @@ def assemble_runtime(self, policy, sandbox_image, registry, cache_dir):
                 dispose_email()
                 raise
         # 回收功能的 Provider 与工具插件分别注册。
-        self.recycle_backend = SafeDeleteOperations(policy, self.observations, authorize=self.security.reauthorize)
+        self.recycle_backend = local_recycle.SafeDeleteOperations(policy, self.observations, authorize=self.security.reauthorize)
         self.plugins.register_tool("recycle-authorization", recycle_authorization.installer(
             policy.workspace), dependencies=("tools",))
         self.plugins.register_tool("recycle-provider-local", local_recycle.installer(self.recycle_backend), dependencies=("recycle",))
@@ -165,7 +167,7 @@ def assemble_runtime(self, policy, sandbox_image, registry, cache_dir):
         recycle_disposers = []
         try:
             for plugin_name, module in recycle_plugins:
-                recycle_disposers.append(self.plugins.register_tool(plugin_name, module.installer(self.safe_delete), dependencies=("fs", "systemPrompt", "security")))
+                recycle_disposers.append(self.plugins.register_tool(plugin_name, module.install, dependencies=("recycle", "systemPrompt", "security")))
         except BaseException:
             for dispose in reversed(recycle_disposers):
                 dispose()
@@ -180,4 +182,3 @@ def assemble_runtime(self, policy, sandbox_image, registry, cache_dir):
                 policy.workspace, sandbox_image, self.sandboxes), dependencies=("testRunner",))
             self.plugins.register_tool("run-inline-tests", run_inline_tests.install, dependencies=("testRunner", "systemPrompt"))
             self.plugins.register_tool("run-tests", run_tests.install, dependencies=("testRunner", "systemPrompt"))
-

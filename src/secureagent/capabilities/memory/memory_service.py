@@ -1,6 +1,21 @@
 """Shared interface for the currently installed user-memory provider."""
+from contextlib import contextmanager
+from contextvars import ContextVar
 from threading import RLock
 from cordis_py import Service
+
+
+lookup_origin = ContextVar("memory_lookup_origin", default="tool")
+
+
+@contextmanager
+def memory_lookup(origin):
+    # 来源由宿主标记，不将统计方式暴露为模型可控的工具参数。
+    token = lookup_origin.set(origin)
+    try:
+        yield
+    finally:
+        lookup_origin.reset(token)
 
 
 class MemoryService(Service):
@@ -31,6 +46,16 @@ class MemoryService(Service):
 
     def add(self, content, scope="user"):
         return self._call("add", content, scope)
+
+    def register_lifecycle(self, lifecycle):
+        return self._call("register_lifecycle", lifecycle)
+
+    def record_activity(self, items, source):
+        return self._call("record_activity", items, source)
+
+    def set_pinned(self, identifier, pinned):
+        """Trusted host API; pinning is not available as a model tool."""
+        return self._call("set_pinned", identifier, pinned)
 
     def search(self, query, limit=10, scope=None):
         return self._call("search", query, limit, scope)

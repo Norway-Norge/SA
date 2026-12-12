@@ -43,6 +43,7 @@ def project_context(records: Iterable[dict[str, Any]]) -> ContextProjection:
 
 _context_handler: ContextVar[Any] = ContextVar("sa_context_handler", default=None)
 _turn_start: ContextVar[tuple[str, str] | None] = ContextVar("sa_turn_start", default=None)
+_turn_data: ContextVar[dict | None] = ContextVar("sa_turn_data", default=None)
 
 
 def turn_time_now():
@@ -52,14 +53,21 @@ def turn_time_now():
 @contextmanager
 def user_turn(text: str):
     token = _turn_start.set((text, turn_time_now()))
+    data = _turn_data.set({})
     try:
         yield
     finally:
+        _turn_data.reset(data)
         _turn_start.reset(token)
 
 
 def current_user_turn():
     return _turn_start.get()
+
+
+def current_turn_data():
+    """Ephemeral plugin state shared by steps of this turn only."""
+    return _turn_data.get()
 
 
 @contextmanager

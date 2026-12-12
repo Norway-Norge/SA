@@ -5,12 +5,11 @@ import hashlib
 import os
 import tempfile
 import threading
-
-from secureagent.security.workspace import Workspace, WorkspaceError
-from secureagent.security.observations import file_identity
 from pathlib import Path
 
-MAX_CREATE_BYTES = 256 * 1024
+from secureagent.capabilities.filesystem.file_service import MAX_CREATE_BYTES
+from secureagent.security.observations import file_identity
+from secureagent.security.workspace import Workspace, WorkspaceError
 
 # Serializes cooperating writes in this SA process, not external writers.
 write_lock = threading.RLock()

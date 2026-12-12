@@ -1,6 +1,7 @@
 """Install declared built-in plugins and unwind this composition on failure."""
 
 REQUIRES = {
+    "memory-lifecycle": ("memory-provider-local",),
     "memory-add": ("memory-provider-local",), "memory-search": ("memory-provider-local",),
     "memory-forget": ("memory-provider-local",),
     "memory-replace": ("memory-provider-local",),

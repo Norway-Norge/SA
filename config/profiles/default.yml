@@ -83,6 +83,13 @@ plugins:
   # 跨会话用户记忆
   - id: memory-provider-local
     name: memory-provider-local
+    config:
+      storage: json  # json 或 sqlite，切换前先停止所有使用此记忆库的 SA 进程
+      entriesCap: 500  # 所有作用域共用的软上限，可改为其他正整数
+      auditCap: 200
+      decayDays: 90
+  - id: memory-lifecycle
+    name: memory-lifecycle
   - id: memory-add
     name: memory-add
   - id: memory-search

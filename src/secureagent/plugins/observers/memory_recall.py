@@ -2,6 +2,7 @@
 import json
 import logging
 import uuid
+from secureagent.capabilities.memory.memory_service import memory_lookup
 from secureagent.capabilities.memory.temporal import source_now
 
 log = logging.getLogger("secureagent.memory")
@@ -15,7 +16,8 @@ def install(scope, ctx):
         try:
             call = {"id": "memory-recall-" + uuid.uuid4().hex, "function": {
                 "name": "memory_search", "arguments": json.dumps({"query": user_input[:500], "limit": 5}, ensure_ascii=False)}}
-            result = json.loads(dispatcher.execute(call)["content"])
+            with memory_lookup("auto"):
+                result = json.loads(dispatcher.execute(call)["content"])
             entries = result.get("memories")
             if result.get("error") or result.get("fallback") or not isinstance(entries, list) or not entries:
                 return prepared

@@ -1,4 +1,4 @@
-"""Provider facade for reviewed file removal, conversion and recovery."""
+"""Provider facade for reviewed file removal and recovery."""
 
 from contextlib import contextmanager
 from threading import Condition, RLock, get_ident
@@ -6,7 +6,6 @@ from threading import Condition, RLock, get_ident
 from cordis_py import Service
 
 from secureagent.security.workspace import WorkspaceError
-from secureagent.capabilities.filesystem.file_service import LocalFileSystem
 
 
 class RecycleService(Service):
@@ -19,7 +18,7 @@ class RecycleService(Service):
         super().__init__(ctx, "recycle")
 
     def register_provider(self, name, provider):
-        methods = ("bind_decisions", "_decide",
+        methods = ("supports_filesystem", "bind_decisions", "_decide",
                    "propose_delete", "propose_restore", "list_items", "decide", "status")
         if (not isinstance(name, str) or not name.strip()
                 or any(not callable(getattr(provider, method, None)) for method in methods)):
@@ -81,13 +80,20 @@ class RecycleService(Service):
     def list_items(self):
         return self._call("list_items")
 
+    @contextmanager
+    def operation(self):
+        # 提案与审批提交都要固定当前文件系统，并由回收 Provider 判定兼容性。
+        if self.file_system is None:
+            yield
+            return
+        with self.file_system.operation() as backend:
+            if not self._call("supports_filesystem", backend.provider):
+                raise WorkspaceError("当前文件系统 provider 不支持回收操作")
+            yield
+
     def decide(self, approval_id, approve):
         try:
-            if self.file_system is None:
-                return self._call("decide", approval_id, approve)
-            with self.file_system.operation() as backend:
-                if not isinstance(backend.provider, LocalFileSystem):
-                    raise WorkspaceError("当前文件系统 provider 不支持本地回收操作")
+            with self.operation():
                 return self._call("decide", approval_id, approve)
         except WorkspaceError:
             return {"code": "INVALID_APPROVAL", "error": "回收站 provider 不可用"}
