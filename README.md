@@ -57,6 +57,10 @@ npm run dev
 
 打开 [Web 界面](http://127.0.0.1:5500/)，实际端口以 Vite 输出为准。前端将 `/api` 转发到 `127.0.0.1:8000`。本地 API 默认没有用户认证，请勿对外开放。
 
+## 文档
+
+详见 [docs](docs/)；快速启动配置见 [quickstart.yml](docs/examples/quickstart.yml)。
+
 ## 测试
 
 开发仓库中运行（公开版本不包含 tests/）：
