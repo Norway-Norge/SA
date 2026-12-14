@@ -11,6 +11,7 @@ from pathlib import Path
 from secureagent.agent.context import current_context_handler, current_user_turn
 from secureagent.capabilities.memory.similarity import similar_candidates
 from secureagent.capabilities.memory.memory_service import memory_lookup
+from secureagent.capabilities.memory.scanner import model_candidates, scan_content, scan_memory
 from secureagent.capabilities.memory.temporal import (current_prepared_temporal, derive_temporal,
                                                       prepared_temporal, temporal_source)
 from secureagent.capabilities.memory.review_queue import ReviewQueue
@@ -54,7 +55,8 @@ def install(scope, ctx):
                     or not isinstance(entry["content"], str) or not entry["content"].strip()
                     or len(entry["content"]) > 4000):
                 raise ValueError("invalid extraction")
-        return entries
+        # 候选逐条检查，避免风险项写入持久队列或影响同轮的正常事实。
+        return [entry for entry in entries if not scan_content(entry["content"])]
 
     def drain(queue, model, dispatcher):
         while True:
@@ -67,6 +69,10 @@ def install(scope, ctx):
                 return
             try:
                 if job['stage'] == 'extracting':
+                    # 旧版本留下的任务也要检查，不能直接发给提取模型。
+                    if scan_content(job['text']):
+                        queue.extracted(job, [])
+                        continue
                     entries = extract(job['text'], model)
                     if job['observed_at']:
                         with temporal_source(job['text'], job['observed_at']):
@@ -76,6 +82,9 @@ def install(scope, ctx):
                 else:
                     entry = job['entries'][job['position']]
                     temporal = entry.pop('_temporal', None)
+                    if scan_memory(entry['content'], temporal):
+                        queue.applied(job)
+                        continue
                     # Existing queued jobs have no trustworthy reference time.
                     with read_session(job['session']) if job['session'] else nullcontext(), prepared_temporal(temporal or False):
                         result = apply_entry(entry, model, dispatcher)
@@ -104,7 +113,8 @@ def install(scope, ctx):
                                   "scope": entry['scope'], "limit": 10})
             if found.get('error') or found.get('status') == 'UNKNOWN':
                 return {"error": "记忆候选检索失败"}
-            candidates = similar_candidates(entry['content'], found.get('memories', [])) if not found.get('fallback') else []
+            safe = model_candidates(found.get('memories', []))
+            candidates = similar_candidates(entry['content'], safe) if not found.get('fallback') else []
             if candidates:
                 try:
                     raw = complete([{"role": "system", "content": JUDGE_PROMPT},
@@ -143,7 +153,7 @@ def install(scope, ctx):
         if (not isinstance(text, str) or not text.strip() or len(text) > 4000
                 or not (callable(getattr(model, "complete_text", None))
                         or callable(getattr(model, "extract_memories", None)))
-                or dispatcher.policy.standing_mode() == "read-only"):
+                or dispatcher.policy.standing_mode() == "read-only" or scan_content(text)):
             return
         session_id = current_session()
         handler = current_context_handler()

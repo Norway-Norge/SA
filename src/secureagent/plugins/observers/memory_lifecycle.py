@@ -104,7 +104,7 @@ def installer(config):
                 if source == "auto":
                     ctx.memory.record_activity({}, source)
                 return
-            items = {r["id"]: r["content"] for r in rows if isinstance(r, dict)
+            items = {r["id"]: r["content"] for r in rows if isinstance(r, dict) and not r.get("blocked")
                      and r.get("status") != "superseded" and isinstance(r.get("id"), str)
                      and isinstance(r.get("content"), str) and r["content"]}
             ctx.memory.record_activity(items, source)

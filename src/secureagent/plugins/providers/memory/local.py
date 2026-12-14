@@ -8,6 +8,7 @@ from pathlib import Path
 
 from secureagent.capabilities.memory.bm25 import rank_texts
 from secureagent.capabilities.memory.memory_service import MemoryService, lookup_origin
+from secureagent.capabilities.memory.scanner import project_entry, write_rejection
 from secureagent.capabilities.memory.temporal import derive_temporal
 from .schema import VERSION
 from .storage import MemoryStorage, open_sqlite
@@ -95,6 +96,8 @@ class LocalMemory:
             return {"error": "记忆作用域无效"}
         content = content.strip()
         temporal = derive_temporal(content)
+        if rejection := write_rejection(content, temporal):
+            return rejection
         project_key = self.project_key if scope == "project" else ""
         with self._transaction(write=True) as db:
             identifier = str(uuid.uuid4())
@@ -151,22 +154,26 @@ class LocalMemory:
             if self.store is None:
                 raise
             return {"code": "MEMORY_STORE_UNAVAILABLE", "error": "无法读取记忆库，请检查存储格式和文件完整性。"}
+        # 主动查询保留可遗忘的 ID。自动召回和去重在计算 BM25、分页之前排除风险项。
+        items = [project_entry({"id": row[0], "content": row[1], "created_at": row[2], "scope": row[3],
+                                **({"temporal": json.loads(row[4])} if row[4] else {})})
+                 for row in rows]
+        if lookup_origin.get() in ("auto", "dedup"):
+            items = [item for item in items if not item.get("blocked")]
         query = query.strip()
         fallback = False
         if query:
-            scores = rank_texts(query, [row[1] for row in rows])
-            matches = [(score, row) for score, row in zip(scores, rows) if score > 0]
+            scores = rank_texts(query, [item["content"] for item in items])
+            matches = [(score, item) for score, item in zip(scores, items) if score > 0]
             if matches:
                 # Python's stable sort retains recency order for equal scores.
                 matches.sort(key=lambda pair: pair[0], reverse=True)
-                rows = [row for _, row in matches]
+                items = [item for _, item in matches]
             else:
                 # Like dsh-memory, label recency fallback so it cannot look like a match.
                 fallback = True
-        return {"memories": [{"id": row[0], "content": row[1], "created_at": row[2], "scope": row[3],
-                              **({'temporal': json.loads(row[4])} if row[4] else {})}
-                             for row in rows[:limit]], "truncated": len(rows) > limit,
-                "total": len(rows), "fallback": fallback}
+        return {"memories": items[:limit], "truncated": len(items) > limit,
+                "total": len(items), "fallback": fallback}
 
     def forget(self, identifier):
         try:
@@ -201,7 +208,7 @@ class LocalMemory:
             item.update(superseded_by=successor, superseded_at=retired)
         if temporal:
             item["temporal"] = json.loads(temporal)
-        return {"found": True, "memory": item}
+        return {"found": True, "memory": project_entry(item)}
 
     def replace(self, identifier, expected_content, content):
         return self._change(identifier, expected_content, content, supersede=False)
@@ -219,6 +226,8 @@ class LocalMemory:
             return {"error": "记忆内容无效"}
         content = content.strip()
         temporal = derive_temporal(content)
+        if rejection := write_rejection(content, temporal):
+            return rejection
         with self._transaction(write=True) as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT content, scope, project_key, temporal, superseded_at, superseded_by "

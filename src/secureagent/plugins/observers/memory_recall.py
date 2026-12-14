@@ -3,6 +3,7 @@ import json
 import logging
 import uuid
 from secureagent.capabilities.memory.memory_service import memory_lookup
+from secureagent.capabilities.memory.scanner import model_candidates
 from secureagent.capabilities.memory.temporal import source_now
 
 log = logging.getLogger("secureagent.memory")
@@ -21,9 +22,9 @@ def install(scope, ctx):
             entries = result.get("memories")
             if result.get("error") or result.get("fallback") or not isinstance(entries, list) or not entries:
                 return prepared
-            items = [{"scope": entry.get("scope"), "content": entry.get("content", "")[:800],
+            items = [{"scope": entry["scope"], "content": entry["content"][:800],
                       **({'temporal': entry['temporal']} if 'temporal' in entry else {})}
-                     for entry in entries if isinstance(entry, dict) and isinstance(entry.get("content"), str)]
+                     for entry in model_candidates(entries)]
             if not items:
                 return prepared
             return [*prepared, {"role": "user", "content": (
