@@ -3,7 +3,9 @@ import json
 from dataclasses import dataclass
 
 from secureagent.agent.context import current_turn_data
+from secureagent.capabilities.memory.context import render_recall
 from secureagent.capabilities.memory.memory_service import lookup_origin
+from secureagent.capabilities.memory.temporal import source_now
 
 
 # SQLite 的 CURRENT_TIMESTAMP 使用 UTC。修改、召回和实际命中均可刷新活跃时间。
@@ -104,6 +106,9 @@ def installer(config):
                 if source == "auto":
                     ctx.memory.record_activity({}, source)
                 return
+            if source == "auto":
+                # 预算外的候选没有展示给模型，不刷新其活跃时间。
+                _, rows = render_recall(rows, source_now())
             items = {r["id"]: r["content"] for r in rows if isinstance(r, dict) and not r.get("blocked")
                      and r.get("status") != "superseded" and isinstance(r.get("id"), str)
                      and isinstance(r.get("content"), str) and r["content"]}

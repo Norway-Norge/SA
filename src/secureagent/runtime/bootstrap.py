@@ -10,6 +10,7 @@ from secureagent.plugins.prompts.catgirl import install as install_catgirl
 from secureagent.plugins.prompts.demon import install as install_demon
 from secureagent.plugins.prompts.detective import install as install_detective
 from secureagent.plugins.prompts.base import install as install_base
+from secureagent.plugins.prompts.memory_policy import install as install_memory_policy
 from secureagent.plugins.security import hooks_claude_code, hooks_codex
 from secureagent.plugins.security import sensitive_read_monitor, sensitive_path_guard, path_traversal_guard
 
@@ -17,6 +18,8 @@ from secureagent.plugins.security import sensitive_read_monitor, sensitive_path_
 def install_default_plugins(plugins):
     # 宿主显式安装默认提示词、监控器和人格插件。
     plugins.register_prompt("base-system", install_base, dependencies=("systemPrompt",))
+    if plugins.enabled("memory-policy", False):
+        plugins.register_prompt("memory-policy", install_memory_policy, dependencies=("systemPrompt",))
     plugins.register_tool("tool-monitor", install_tool_monitor, dependencies=("turn_events",))
     pressure_config = plugins.profile.config("compaction-provider-basic") or plugins.profile.config("context-pressure")
     plugins.register_tool("compaction-provider-basic", basic_compaction_installer(**pressure_config), dependencies=("tokenMeter", "compaction"))

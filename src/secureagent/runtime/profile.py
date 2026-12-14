@@ -26,7 +26,7 @@ _UniqueLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _u
 
 
 PLUGIN_IDS = frozenset({
-    "memory-lifecycle",
+    "memory-lifecycle", "memory-policy",
     "tool-authorization", "pwsh-approval", "output-redaction", "base-system", "tool-monitor", "context-pressure", "context-recovery", "compaction-provider-basic",
     "sensitive-read-monitor", "sensitive-path-guard", "path-traversal-guard", "hooks-claude-code",
     "hooks-codex", "persona-catgirl", "persona-detective", "persona-demon",

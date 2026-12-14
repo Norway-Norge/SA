@@ -90,6 +90,8 @@ plugins:
       decayDays: 90
   - id: memory-lifecycle
     name: memory-lifecycle
+  - id: memory-policy
+    name: memory-policy
   - id: memory-add
     name: memory-add
   - id: memory-search

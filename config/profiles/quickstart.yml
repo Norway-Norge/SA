@@ -1,0 +1,30 @@
+# 从仓库根目录将 SA_PROFILE 指向本文件的绝对路径。只向模型提供文件查阅工具。
+version: 1
+mode: compose
+plugins:
+  - id: tool-authorization
+    name: tool-authorization
+  - id: base-system
+    name: base-system
+    config:
+      persona: none
+  - id: path-traversal-guard
+    name: path-traversal-guard
+  - id: sensitive-path-guard
+    name: sensitive-path-guard
+  - id: output-redaction
+    name: output-redaction
+  - id: fs-provider-local
+    name: fs-provider-local
+  - id: file-search-provider-local
+    name: file-search-provider-local
+  - id: spill-provider-local
+    name: spill-provider-local
+  - id: read-spill
+    name: read-spill
+  - id: read-file
+    name: read-file
+  - id: glob
+    name: glob
+  - id: search-files
+    name: search-files
