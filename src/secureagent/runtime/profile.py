@@ -7,6 +7,8 @@ from types import MappingProxyType
 
 import yaml
 
+from secureagent.plugins.memory import manifest as memory
+
 
 class _UniqueLoader(yaml.SafeLoader):
     pass
@@ -25,14 +27,15 @@ def _unique_mapping(loader, node, deep=False):
 _UniqueLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _unique_mapping)
 
 
+# 仅导入插件包的声明。解析 Profile 不运行工具、存储或观察器的安装代码。
+BUNDLE_DEPENDENCIES = memory.REQUIRES
 PLUGIN_IDS = frozenset({
-    "memory-lifecycle", "memory-policy",
+    *memory.PLUGIN_IDS,
     "tool-authorization", "pwsh-approval", "output-redaction", "base-system", "tool-monitor", "context-pressure", "context-recovery", "compaction-provider-basic",
     "sensitive-read-monitor", "sensitive-path-guard", "path-traversal-guard", "hooks-claude-code",
     "hooks-codex", "persona-catgirl", "persona-detective", "persona-demon",
     "sandbox-provider-windows-acl", "shell-provider-pwsh-local", "pwsh", "spill-provider-local",
     "read-spill", "skills-provider-local", "skill", "fs-provider-local", "file-search-provider-local",
-    "memory-provider-local", "memory-add", "memory-search", "memory-forget", "memory-replace", "memory-supersede", "memory-get", "memory-extraction", "memory-recall",
     "read-file", "search-files", "glob", "create-file", "write-file", "edit-file",
     "web-search-provider-deepseek", "web-search", "web-fetch-provider-deepseek", "web-fetch",
     "email-authorization", "email-mcp-client", "send-email", "check-email-operation",
@@ -107,17 +110,13 @@ def load_profile(path=None):
         raise ValueError("不能关闭强制工具授权插件")
     allowed = {"base-system": {"persona": str}, "context-pressure": {"threshold_ratio": float, "headroom_tokens": int}, "compaction-provider-basic": {"threshold_ratio": float, "headroom_tokens": int}, "email-mcp-client": {"server": str, "host": str, "port": int},
                "tests-provider-docker": {"image": str},
-               "memory-provider-local": {"storage": str, "entriesCap": int, "auditCap": int, "decayDays": int}}
+               memory.PROVIDER: memory.CONFIG}
     for plugin_id, config in configs.items():
         schema = allowed.get(plugin_id, {})
         if set(config) - set(schema) or any(type(value) is not schema[key] for key, value in config.items()):
             raise ValueError(f"插件 {plugin_id} 的 config 无效")
-        if plugin_id == "memory-provider-local" and config.get("storage", "json") not in {"json", "sqlite"}:
-            raise ValueError("记忆 storage 必须是 json 或 sqlite")
-        if plugin_id == "memory-provider-local":
-            for key in ("entriesCap", "auditCap", "decayDays"):
-                if not 1 <= config.get(key, 1) <= 2**63 - 1:
-                    raise ValueError(f"记忆 {key} 必须为正整数且在 SQLite 整数范围内")
+        if plugin_id == memory.PROVIDER:
+            memory.validate_config(config)
         if plugin_id == "base-system" and config.get("persona", "catgirl") not in {"none", "catgirl", "detective", "demon"}:
             raise ValueError("人格配置无效")
         if plugin_id in {"context-pressure", "compaction-provider-basic"} and (not 0 < config.get("threshold_ratio", 0.8) < 1 or config.get("headroom_tokens", 0) < 0):

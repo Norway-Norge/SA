@@ -3,9 +3,9 @@ import json
 from dataclasses import dataclass
 
 from secureagent.agent.context import current_turn_data
-from secureagent.capabilities.memory.context import render_recall
-from secureagent.capabilities.memory.memory_service import lookup_origin
-from secureagent.capabilities.memory.temporal import source_now
+from ..context.rendering import render_recall
+from .memory_service import lookup_origin
+from ..review.temporal import source_now
 
 
 # SQLite 的 CURRENT_TIMESTAMP 使用 UTC。修改、召回和实际命中均可刷新活跃时间。
@@ -32,7 +32,7 @@ class MemoryLifecycle:
         for (identifier,) in expired:
             db.execute("UPDATE entries SET superseded_by=NULL WHERE superseded_by=?", (identifier,))
             db.execute("DELETE FROM entries WHERE id=?", (identifier,))
-            audit(db, "decay", identifier)
+            audit(db, "decay", identifier, "project")
         # 用户和全局记忆保留正文，供主动检索恢复。
         db.execute(f"""UPDATE entries SET stale_since=CURRENT_TIMESTAMP
             WHERE scope IN ('user','global') AND pinned=0 AND superseded_at IS NULL
@@ -51,13 +51,13 @@ class MemoryLifecycle:
             if excess > 0:
                 # 保护刚刚承诺保存的结果。其余全置顶时允许短暂超出软上限。
                 keep = {"supersede": successor, "add": identifier}.get(op, "")
-                victims = db.execute(f"""SELECT id FROM entries WHERE pinned=0 AND id<>?
+                victims = db.execute(f"""SELECT id, scope FROM entries WHERE pinned=0 AND id<>?
                     ORDER BY access_count ASC, {_ACTIVITY} ASC, rowid ASC LIMIT ?""",
                                      (keep, excess)).fetchall()
-                for (victim,) in victims:
+                for victim, scope in victims:
                     db.execute("UPDATE entries SET superseded_by=NULL WHERE superseded_by=?", (victim,))
                     db.execute("DELETE FROM entries WHERE id=?", (victim,))
-                    audit(db, "evict", victim)
+                    audit(db, "evict", victim, scope)
         db.execute("""DELETE FROM audit WHERE rowid IN
             (SELECT rowid FROM audit ORDER BY rowid DESC LIMIT -1 OFFSET ?)""", (self.audit_cap,))
 

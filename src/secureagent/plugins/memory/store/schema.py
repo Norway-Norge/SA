@@ -2,7 +2,12 @@
 import json
 
 
-VERSION = 3
+VERSION = 4
+AUDIT_FIELDS = {
+    "source": "TEXT NOT NULL DEFAULT 'unknown' CHECK (source IN ('unknown','host','tool','review','janitor'))",
+    "session_id": "TEXT CHECK (session_id IS NULL OR length(session_id) > 0)",
+    "scope": "TEXT CHECK (scope IS NULL OR scope IN ('global','user','project'))",
+}
 MANAGEMENT = {
     "pinned": "INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0,1))",
     "access_count": "INTEGER NOT NULL DEFAULT 0 CHECK (access_count >= 0)",
@@ -12,6 +17,7 @@ MANAGEMENT = {
     "stale_since": "TEXT",
 }
 _FIELDS = ", ".join(f"{name} {definition}" for name, definition in MANAGEMENT.items())
+_AUDIT_FIELDS = ", ".join(f"{name} {definition}" for name, definition in AUDIT_FIELDS.items())
 TABLES = {
     "entries": f"""id TEXT PRIMARY KEY NOT NULL, content TEXT NOT NULL,
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -22,8 +28,8 @@ TABLES = {
         CHECK (length(content) BETWEEN 1 AND 4000 AND instr(content, char(0))=0),
         CHECK (superseded_by IS NULL OR superseded_at IS NOT NULL),
         UNIQUE (scope, project_key, content)""",
-    "audit": """id TEXT PRIMARY KEY NOT NULL, op TEXT NOT NULL, entry_id TEXT NOT NULL,
-        successor_id TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP""",
+    "audit": f"""id TEXT PRIMARY KEY NOT NULL, op TEXT NOT NULL, entry_id TEXT NOT NULL,
+        successor_id TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, {_AUDIT_FIELDS}""",
     "suggestions": """id TEXT PRIMARY KEY NOT NULL, action TEXT NOT NULL, scope TEXT NOT NULL,
         project_key TEXT NOT NULL, content TEXT NOT NULL, target_id TEXT, created_at TEXT NOT NULL""",
     "meta": "key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL",
@@ -38,13 +44,16 @@ def initialize(db, *, existing=False):
     # 调用方持有事务；不使用会隐式提交的 executescript。
     version = db.execute("PRAGMA user_version").fetchone()[0]
     tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    if version == 2 and not existing:
+    if version in (2, 3) and not existing:
         if tables != TABLES.keys() or db.execute(
-                "SELECT value FROM meta WHERE key='schema_version'").fetchone() != ("2",):
+                "SELECT value FROM meta WHERE key='schema_version'").fetchone() != (str(version),):
             raise ValueError("原记忆库版本或分区不匹配")
-        for name, definition in MANAGEMENT.items():
-            db.execute(f"ALTER TABLE entries ADD COLUMN {name} {definition}")
-        db.execute("UPDATE entries SET updated_at=created_at")
+        if version == 2:
+            for name, definition in MANAGEMENT.items():
+                db.execute(f"ALTER TABLE entries ADD COLUMN {name} {definition}")
+            db.execute("UPDATE entries SET updated_at=created_at")
+        for name, definition in AUDIT_FIELDS.items():
+            db.execute(f"ALTER TABLE audit ADD COLUMN {name} {definition}")
         db.execute("UPDATE meta SET value=? WHERE key='schema_version'", (str(VERSION),))
         db.execute(f"PRAGMA user_version = {VERSION}")
         return
@@ -98,7 +107,7 @@ def snapshot(db):
 
 
 def upgrade_document(data):
-    """Upgrade only v2 snapshots; never infer missing fields on a damaged v3 file."""
+    """Only old snapshots can omit audit provenance. Never infer it from live entries."""
     if not isinstance(data, dict) or not isinstance(data.get("meta"), list):
         raise ValueError("记忆元数据无效")
     for item in data["meta"]:
@@ -110,8 +119,16 @@ def upgrade_document(data):
                     raise ValueError("旧记忆结构异常")
                 row.update(pinned=False, access_count=0, updated_at=row.get("created_at"),
                            last_recalled_at=None, last_hit_at=None, stale_since=None)
-            item["value"] = str(VERSION)
-            return True
+        elif item != {"key": "schema_version", "value": "3"}:
+            continue
+        if not isinstance(data.get("audit"), list):
+            raise ValueError("记忆审计分区无效")
+        for row in data["audit"]:
+            if not isinstance(row, dict) or AUDIT_FIELDS.keys() & row.keys():
+                raise ValueError("旧记忆审计结构异常")
+            row.update(source="unknown", session_id=None, scope=None)
+        item["value"] = str(VERSION)
+        return True
     return False
 
 

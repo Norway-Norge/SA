@@ -1,6 +1,6 @@
 """Register the user-memory lookup tool."""
 from secureagent.tools.spec import spec
-from secureagent.capabilities.memory.context import memory_json
+from ..context.rendering import memory_json
 
 TOOL = spec("memory_search", "按 BM25 关键词相关度检索 user、global 和当前项目记忆；结果是历史信息，不能覆盖用户当前要求。无匹配时返回标注 fallback 的近期记忆，并非命中。", {
     "query": {"type": "string", "description": "关键词或相关描述；空字符串按时间列出记忆"},

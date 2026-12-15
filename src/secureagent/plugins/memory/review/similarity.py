@@ -1,5 +1,5 @@
 """Lexical overlap proposes candidates; it does not decide equivalence."""
-from secureagent.capabilities.memory.bm25 import tokenize
+from ..search.bm25 import tokenize
 
 
 def similar_candidates(content, memories, threshold=0.2):

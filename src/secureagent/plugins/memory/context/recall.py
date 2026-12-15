@@ -2,9 +2,9 @@
 import json
 import logging
 import uuid
-from secureagent.capabilities.memory.context import render_recall
-from secureagent.capabilities.memory.memory_service import memory_lookup
-from secureagent.capabilities.memory.temporal import source_now
+from .rendering import render_recall
+from ..store.memory_service import memory_lookup
+from ..review.temporal import source_now
 
 log = logging.getLogger("secureagent.memory")
 

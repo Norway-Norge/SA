@@ -1,13 +1,10 @@
 """Install declared built-in plugins and unwind this composition on failure."""
 
+from .profile import BUNDLE_DEPENDENCIES
+
+
 REQUIRES = {
-    "memory-lifecycle": ("memory-provider-local",),
-    "memory-add": ("memory-provider-local",), "memory-search": ("memory-provider-local",),
-    "memory-forget": ("memory-provider-local",),
-    "memory-replace": ("memory-provider-local",),
-    "memory-supersede": ("memory-provider-local",), "memory-get": ("memory-provider-local",),
-    "memory-extraction": ("memory-provider-local", "memory-add"),
-    "memory-recall": ("memory-provider-local", "memory-search"),
+    **BUNDLE_DEPENDENCIES,
     "read-file": ("fs-provider-local",), "create-file": ("fs-provider-local",),
     "write-file": ("fs-provider-local",), "edit-file": ("fs-provider-local",),
     "search-files": ("file-search-provider-local",), "glob": ("file-search-provider-local",),
@@ -37,8 +34,9 @@ class ProfileLoader:
             return lambda: None
         register = getattr(self._plugins, "register_" + category)
         kwargs = {"dependencies": dependencies}
-        if category == "tool" and name.startswith("memory-"):
-            kwargs["plugin_dependencies"] = REQUIRES.get(name, ())
+        # 单独重新注册子插件时也要保留包内依赖，以便卸载时同步撤销。
+        if category == "tool" and name in BUNDLE_DEPENDENCIES:
+            kwargs["plugin_dependencies"] = BUNDLE_DEPENDENCIES[name]
         dispose = register(name, install, **kwargs)
         self._disposers.append(dispose)
         return dispose

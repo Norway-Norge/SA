@@ -146,7 +146,7 @@ class MemoryStorage:
         if self.path == self.sqlite:
             with closing(sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
                 version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version == 2:
+            if version in (2, 3):
                 open_sqlite(self.path).close()
         marker = self.directory / ".initialized"
         if not marker.exists():

@@ -10,7 +10,7 @@ import time
 import uuid
 from contextlib import closing
 from pathlib import Path
-from secureagent.capabilities.memory.temporal import source_now
+from .temporal import source_now
 
 
 class ReviewQueue:

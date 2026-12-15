@@ -1,6 +1,8 @@
 """Contribute trusted guidance separately from recalled, store-sourced data."""
+from ..manifest import TOOL_MODULES
+from ..review.temporal import current_observation
 
-_TOOLS = {"memory_search", "memory_get", "memory_add", "memory_replace", "memory_supersede", "memory_forget"}
+_TOOLS = frozenset(TOOL_MODULES.values())
 
 
 def render_policy(visible):
@@ -11,6 +13,9 @@ def render_policy(visible):
         "以用户当前要求为准。记忆可能过时，涉及项目或环境的事实先与当前文件和工具结果核对。",
         "回答时只使用相关事实，不主动罗列检索过程。仅在冲突影响结论时说明，计划不能当作已发生的事实。",
     ]
+    if stamp := current_observation():
+        lines.append(f"本轮用户陈述时间为 {stamp['observed_at']}。")
+    lines.append("按每条陈述各自的 observed_at 和用户原话理解相对时间。区分计划、变更和实际进展，不能仅凭日期推断已经执行。")
     if "memory_search" in visible:
         lines.append("自动召回可能不完整。任务依赖过往偏好、决策或排错记录且信息不足时，用 memory_search 补查。")
     if "memory_get" in visible:

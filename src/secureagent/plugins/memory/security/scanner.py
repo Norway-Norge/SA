@@ -6,6 +6,8 @@ Copyright (c) 2025 chenhw7, MIT. See DSH_MEMORY_LICENSE.txt.
 import re
 import unicodedata
 
+from ..review.temporal import observation
+
 
 # 只在扫描副本上规范化。存储、精确替换和去重仍使用原文。
 _INVISIBLE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]")
@@ -84,6 +86,11 @@ def project_entry(entry):
     if reasons:
         safe.update(blocked=True, content=f"[BLOCKED: {', '.join(reasons)}]")
         safe.pop("temporal", None)
+    elif "temporal" in safe:
+        # 先扫描完整旧记录，再只展示原始陈述时间。旧版推断的事件日期和状态留在原库。
+        legacy = safe.pop("temporal")
+        if legacy and (stamp := observation(legacy.get("observed_at"))):
+            safe["temporal"] = stamp
     return safe
 
 
@@ -99,5 +106,6 @@ def model_candidates(entries):
         candidate = {k: item[k] for k in ("id", "scope", "content", "temporal") if k in item}
         if isinstance(item.get("created_at"), str):
             candidate["created_at"] = item["created_at"]
-        if not project_entry(candidate).get("blocked"):
-            yield candidate
+        safe = project_entry(candidate)
+        if not safe.get("blocked"):
+            yield safe

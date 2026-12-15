@@ -6,10 +6,11 @@ import uuid
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from secureagent.capabilities.memory.bm25 import rank_texts
-from secureagent.capabilities.memory.memory_service import MemoryService, lookup_origin
-from secureagent.capabilities.memory.scanner import project_entry, write_rejection
-from secureagent.capabilities.memory.temporal import derive_temporal
+from .audit import write_origin
+from ..search.bm25 import rank_texts
+from .memory_service import MemoryService, lookup_origin
+from ..security.scanner import project_entry, write_rejection
+from ..review.temporal import current_observation
 from .schema import VERSION
 from .storage import MemoryStorage, open_sqlite
 
@@ -18,10 +19,17 @@ SCOPES = frozenset({"global", "user", "project"})
 _VISIBLE = "(scope IN ('user','global') OR (scope='project' AND project_key=?))"
 
 
-def _audit(db, op, identifier, successor=None):
+def _audit(db, op, identifier, scope, successor=None, *, origin):
     # 与实际变更同一事务提交，审计不保留正文或已遗忘的内容。
-    db.execute("INSERT INTO audit (id, op, entry_id, successor_id) VALUES (?, ?, ?, ?)",
-               (str(uuid.uuid4()), op, identifier, successor))
+    source, session_id = origin
+    db.execute("""INSERT INTO audit (id, op, entry_id, successor_id, scope, source, session_id)
+                  VALUES (?, ?, ?, ?, ?, ?, ?)""",
+               (str(uuid.uuid4()), op, identifier, successor, scope, source, session_id))
+
+
+def _maintenance_audit(db, op, identifier, scope):
+    # 写入或召回触发的清理有独立来源，不归到触发它的工具或会话。
+    _audit(db, op, identifier, scope, origin=("janitor", None))
 
 
 def _encode(temporal):
@@ -46,27 +54,27 @@ class LocalMemory:
                 self.lifecycle = None
         return dispose
 
-    def _changed(self, db, op, identifier, successor=None):
-        _audit(db, op, identifier, successor)
+    def _changed(self, db, op, identifier, scope, successor=None):
+        _audit(db, op, identifier, scope, successor, origin=write_origin.get())
         lifecycle = self.lifecycle
         if lifecycle is not None:
-            lifecycle.after_change(db, op, identifier, successor, _audit)
+            lifecycle.after_change(db, op, identifier, successor, _maintenance_audit)
 
     def record_activity(self, items, source):
         lifecycle = self.lifecycle
         if lifecycle and source in ("auto", "tool", "hit"):
             with self._transaction(write=True) as db:
-                lifecycle.record(db, items, source, _VISIBLE, self.project_key, _audit)
+                lifecycle.record(db, items, source, _VISIBLE, self.project_key, _maintenance_audit)
 
     def set_pinned(self, identifier, pinned):
         if type(pinned) is not bool or not isinstance(identifier, str):
             raise ValueError("记忆置顶参数无效")
         with self._transaction(write=True) as db:
             changed = db.execute(f"""UPDATE entries SET pinned=?, stale_since=NULL
-                WHERE id=? AND pinned<>? AND superseded_at IS NULL AND {_VISIBLE}""",
-                                 (pinned, identifier, pinned, self.project_key)).rowcount
+                WHERE id=? AND pinned<>? AND superseded_at IS NULL AND {_VISIBLE} RETURNING scope""",
+                                 (pinned, identifier, pinned, self.project_key)).fetchone()
             if changed:
-                self._changed(db, "pin" if pinned else "unpin", identifier)
+                self._changed(db, "pin" if pinned else "unpin", identifier, changed[0])
             return bool(changed)
 
     def _open(self):
@@ -95,7 +103,7 @@ class LocalMemory:
         if not isinstance(scope, str) or scope not in SCOPES:
             return {"error": "记忆作用域无效"}
         content = content.strip()
-        temporal = derive_temporal(content)
+        temporal = current_observation()
         if rejection := write_rejection(content, temporal):
             return rejection
         project_key = self.project_key if scope == "project" else ""
@@ -106,18 +114,14 @@ class LocalMemory:
                 "ON CONFLICT(scope, project_key, content) DO NOTHING",
                 (identifier, content, scope, project_key, _encode(temporal))).rowcount)
             if created:
-                self._changed(db, "add", identifier)
+                self._changed(db, "add", identifier, scope)
             else:
-                identifier, retired, successor, previous = db.execute(
-                    "SELECT id, superseded_at, superseded_by, temporal FROM entries "
+                identifier, retired, successor = db.execute(
+                    "SELECT id, superseded_at, superseded_by FROM entries "
                     "WHERE scope=? AND project_key=? AND content=?", (scope, project_key, content)).fetchone()
                 if retired is not None:
                     return {"error": "相同内容的旧记忆已被替代", "code": "MEMORY_SUPERSEDED",
                             "id": identifier, "superseded_by": successor}
-                old_data = json.loads(previous) if previous else {}
-                if temporal and any(old_data.get(k) != temporal.get(k) for k in ("event_date", "state")):
-                    return {"error": "相同文字对应不同或未知时间，请明确日期后重新保存",
-                            "code": "MEMORY_TEMPORAL_CONFLICT", "id": identifier}
         return {"id": identifier, "scope": scope, "created": created}
 
     def search(self, query, limit=10, scope=None):
@@ -181,11 +185,11 @@ class LocalMemory:
         except (ValueError, AttributeError, TypeError):
             return {"error": "记忆 ID 无效"}
         with self._transaction(write=True) as db:
-            changed = db.execute(f"DELETE FROM entries WHERE id=? AND {_VISIBLE}",
-                                 (identifier, self.project_key)).rowcount
+            changed = db.execute(f"DELETE FROM entries WHERE id=? AND {_VISIBLE} RETURNING scope",
+                                 (identifier, self.project_key)).fetchone()
             if changed:
                 db.execute("UPDATE entries SET superseded_by=NULL WHERE superseded_by=?", (identifier,))
-                self._changed(db, "forget", identifier)
+                self._changed(db, "forget", identifier, changed[0])
         return {"deleted": bool(changed)}
 
     def get(self, identifier):
@@ -225,24 +229,22 @@ class LocalMemory:
                 or not content.strip() or len(content) > 4000 or "\x00" in content):
             return {"error": "记忆内容无效"}
         content = content.strip()
-        temporal = derive_temporal(content)
+        temporal = current_observation()
         if rejection := write_rejection(content, temporal):
             return rejection
         with self._transaction(write=True) as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT content, scope, project_key, temporal, superseded_at, superseded_by "
+            row = db.execute("SELECT content, scope, project_key, superseded_at, superseded_by "
                              f"FROM entries WHERE id=? AND {_VISIBLE}", (identifier, self.project_key)).fetchone()
             if not row:
                 return {"error": "记忆不存在或不可访问", "code": "MEMORY_NOT_FOUND"}
-            old, scope, project, previous, retired, successor = row
+            old, scope, project, retired, successor = row
             if old != expected_content:
                 return {"error": "记忆已变化，请重新检索", "code": "MEMORY_CONFLICT"}
             if retired is not None:
                 return {"error": "记忆已被替代", "code": "MEMORY_SUPERSEDED", "superseded_by": successor}
             if supersede and content == old:
                 return {"error": "新旧记忆内容相同", "code": "MEMORY_DUPLICATE"}
-            if temporal and temporal.get("state") == "planned" and (not previous or json.loads(previous).get("state") != "planned"):
-                return {"error": "未来计划不能直接替代当前事实", "code": "MEMORY_PLAN_CONFLICT"}
             other = db.execute("SELECT id FROM entries WHERE scope=? AND project_key=? AND content=? AND id<>?",
                                (scope, project, content, identifier)).fetchone()
             if other:
@@ -251,7 +253,7 @@ class LocalMemory:
             if not supersede:
                 db.execute("UPDATE entries SET content=?, temporal=?, updated_at=CURRENT_TIMESTAMP, "
                            "stale_since=NULL WHERE id=?", (content, _encode(temporal), identifier))
-                self._changed(db, "replace", identifier)
+                self._changed(db, "replace", identifier, scope)
                 return {"id": identifier, "scope": scope, "replaced": True}
             new_id = str(uuid.uuid4())
             db.execute("INSERT INTO entries (id, content, scope, project_key, temporal, updated_at, pinned) "
@@ -259,7 +261,7 @@ class LocalMemory:
                        (new_id, content, _encode(temporal), identifier))
             db.execute("UPDATE entries SET superseded_at=CURRENT_TIMESTAMP, superseded_by=?, pinned=0 WHERE id=?",
                        (new_id, identifier))
-            self._changed(db, "supersede", identifier, new_id)
+            self._changed(db, "supersede", identifier, scope, new_id)
         return {"superseded": True, "id": identifier, "superseded_by": new_id, "scope": scope}
 
 
